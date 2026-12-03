@@ -1,3 +1,19 @@
+# 猫窝
+
+「猫窝」是 [chanke17 的 KuroCat](https://github.com/chanke17/KuroCat) v1.7.2 的 macOS fork。它沿用原项目的键鼠动作和皮肤格式，使用独立的应用标识，可以与原版并存。
+
+安装 Apple 命令行工具和 CMake 后，可在仓库根目录构建：
+
+```bash
+KUROCAT_APP_BUNDLE="$PWD/猫窝.app" ./build.sh
+```
+
+[猫窝发布页](https://github.com/bushwineric/maowo/releases)。下方保留上游 KuroCat 文档。
+
+**原作者：** chanke17。[MIT 许可证](LICENSE) · [随附组件的 BSD 3-Clause 许可证](third_party/mediaremote-adapter/LICENSE)。
+
+---
+
 <p align="center">
   <img src="assets/readme/hero-zh.svg" width="100%" alt="KuroCat：一只陪你打字、玩鼠标、打游戏的原生小黑猫。支持 macOS、Windows、Linux / 统信 UOS。">
 </p>

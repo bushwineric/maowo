@@ -1,3 +1,11 @@
+# 猫窝 · Maowo
+
+«猫窝» — версия macOS на основе [KuroCat от chanke17](https://github.com/chanke17/KuroCat) v1.7.2. Оригинальная документация приведена ниже.
+
+**Автор оригинала:** chanke17. [Лицензия MIT](LICENSE) · [Лицензия адаптера BSD 3-Clause](third_party/mediaremote-adapter/LICENSE).
+
+---
+
 <p align="center">
   <img src="assets/readme/hero-ru.svg" width="100%" alt="KuroCat — крошечный нативный чёрный кот, который печатает, кликает и играет вместе с вами. macOS, Windows, Linux / UOS.">
 </p>

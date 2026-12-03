@@ -984,7 +984,7 @@ final class OverlayWindow: NSPanel {
     func applyOBSMode() {
         let mode = CatSettings.shared.obsCaptureMode
         let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
-        title = "KuroCat"
+        title = AppIdentity.displayName
         sharingType = .readOnly
         if mode == 2 {
             isOpaque = true
@@ -1771,7 +1771,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard let win = window else { return }
         clearControlRefs()
         let s = CatSettings.shared
-        win.title = tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat")
+        win.title = tr("\(AppIdentity.displayName) 设置", "\(AppIdentity.displayName) Settings", "Настройки \(AppIdentity.displayName)")
         win.backgroundColor = KuroUITheme.windowBg
 
         let winW: CGFloat = 520
@@ -1783,7 +1783,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
 
         // MARK: Minimal Typographic Header (no logo, no bulky banner card)
-        let titleLbl = NSTextField(labelWithString: tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"))
+        let titleLbl = NSTextField(labelWithString: tr("\(AppIdentity.displayName) 设置", "\(AppIdentity.displayName) Settings", "Настройки \(AppIdentity.displayName)"))
         titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLbl.textColor = KuroUITheme.ink
         titleLbl.frame = NSRect(x: padX, y: 10, width: 260, height: 22)

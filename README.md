@@ -1,3 +1,19 @@
+# 猫窝 · Maowo
+
+猫窝 is a macOS fork of [KuroCat by chanke17](https://github.com/chanke17/KuroCat), based on v1.7.2. It keeps KuroCat’s keyboard, mouse and skin animations and uses its own app identity so both editions can run on the same Mac.
+
+To build the renamed app on a Mac with the Apple command-line tools and CMake:
+
+```bash
+KUROCAT_APP_BUNDLE="$PWD/猫窝.app" ./build.sh
+```
+
+Builds of 猫窝 use [this fork’s Releases page](https://github.com/bushwineric/maowo/releases). The original project documentation follows.
+
+**Original author:** chanke17. [MIT license](LICENSE) · [Bundled adapter’s BSD 3-Clause license](third_party/mediaremote-adapter/LICENSE).
+
+---
+
 <p align="center">
   <img src="assets/readme/hero.svg" width="100%" alt="KuroCat — a tiny native black cat that types, mouses and games right along with you. macOS, Windows, Linux / UOS.">
 </p>

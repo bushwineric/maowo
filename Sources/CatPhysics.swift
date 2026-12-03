@@ -2,6 +2,11 @@ import Foundation
 import CoreGraphics
 import AppKit
 
+enum AppIdentity {
+    static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "猫窝"
+    static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "com.bushwineric.maowo"
+}
+
 // MARK: - UI Language
 
 /// UI language. Raw values are persisted in UserDefaults ("KuroCat.Language").
@@ -310,7 +315,7 @@ final class CatSettings {
     var customKeyboard: String {
         didSet { UserDefaults.standard.set(customKeyboard, forKey: "KuroCat.CustomKeyboard") }
     }
-    /// User-chosen skins directory path; empty = default Application Support/KuroCat/skins.
+    /// User-chosen skins directory path; empty = default Application Support folder for this app.
     var customSkinsDirectory: String {
         didSet { UserDefaults.standard.set(customSkinsDirectory, forKey: SkinLibrary.customDirectoryKey) }
     }
@@ -2618,7 +2623,7 @@ struct SkinSpec {
     }
 }
 
-// MARK: - Imported skins (~/Library/Application Support/KuroCat/skins/<content-hash>.kurocat)
+// MARK: - Imported skins (per-app Application Support folder)
 
 final class SkinLibrary {
     static let shared = SkinLibrary()
@@ -2632,7 +2637,8 @@ final class SkinLibrary {
     static var defaultDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("KuroCat/skins", isDirectory: true)
+        return base.appendingPathComponent(AppIdentity.bundleIdentifier, isDirectory: true)
+            .appendingPathComponent("skins", isDirectory: true)
     }
 
     static var directory: URL {
@@ -2919,7 +2925,8 @@ final class KeyboardSkinLibrary {
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("KuroCat/keyboards", isDirectory: true)
+        return base.appendingPathComponent(AppIdentity.bundleIdentifier, isDirectory: true)
+            .appendingPathComponent("keyboards", isDirectory: true)
     }
 
     func reload() {

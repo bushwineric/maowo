@@ -96,6 +96,10 @@
 
 ## 三、历史版本更新与 Bug 修复全量记录
 
+### 猫窝 macOS fork（2026-12-03）
+
+- 基于 chanke17/KuroCat v1.7.2。macOS 应用与界面名称改为「猫窝」，使用独立的应用标识、皮肤目录、设置和登录项。更新菜单打开 fork 的发布页。保留上游动画、皮肤格式、作者署名及项目和第三方许可证。
+
 ### `v1.7.2`（2026-12-03）
 
 - **密码框安全输入模式闭眼（#107）**：三端系统识别密码框获得焦点（macOS `IsSecureEventInputEnabled`/AX、Windows UIA/`ES_PASSWORD`、Linux AT-SPI）时小猫自动闭眼，并暂停打字动画、键帽气泡、按键音效与今日击键/KPM 统计；Linux AT-SPI 增加 `GCancellable` 生命周期保护与旧版 `(s)` 注册签名回退。

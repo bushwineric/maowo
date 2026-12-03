@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="KuroCat"
-APP_BUNDLE="$ROOT/${APP_NAME}.app"
+# Preserve the upstream CI output path unless a local output path is requested.
+APP_BUNDLE="${KUROCAT_APP_BUNDLE:-$ROOT/${APP_NAME}.app}"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ROOT/Resources/Info.plist")"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
@@ -12,6 +14,7 @@ echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+cp "$ROOT/LICENSE" "$RES_DIR/KuroCat-LICENSE.txt"
 # Localized Info.plist strings (permission prompt text) for zh-Hans / en / ru.
 for lproj in "$ROOT"/Resources/*.lproj; do
     [ -d "$lproj" ] && cp -R "$lproj" "$RES_DIR/"
@@ -174,16 +177,18 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 # Sign nested code first with its own identifier, then the app itself. (`--deep` with
-# `--identifier` would stamp com.chanke.kurocat onto the nested framework too.)
+# `--identifier` would stamp the app identifier onto the nested framework too.)
 sign_bundle() {
     local identity="$1"
     codesign --force --sign "$identity" "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
-    codesign --force --sign "$identity" --identifier "com.chanke.kurocat.mediaremote-testclient" \
+    codesign --force --sign "$identity" --identifier "$BUNDLE_ID.mediaremote-testclient" \
         "$MACOS_DIR/MediaRemoteAdapterTestClient"
-    codesign --force --sign "$identity" --identifier "com.chanke.kurocat" "$APP_BUNDLE"
+    codesign --force --sign "$identity" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 }
 
-if [ -n "$SIGN_IDENTITY" ]; then
+# File Provider can attach Finder metadata to newly created app bundles.
+xattr -dr com.apple.FinderInfo "$APP_BUNDLE" 2>/dev/null || true
+if [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
     sign_bundle "$SIGN_IDENTITY"
 else

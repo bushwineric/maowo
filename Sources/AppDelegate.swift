@@ -92,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.2"
     }
 
+    // A renamed fork must never install an update intended for the original app.
+    private var usesUpstreamUpdates: Bool { AppIdentity.bundleIdentifier == "com.chanke.kurocat" }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
@@ -192,10 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.showChangelog()
             }
         }
-
-        // Auto-check GitHub Releases for updates shortly after launch
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.checkForUpdates(manual: false)
+        if usesUpstreamUpdates {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.checkForUpdates(manual: false)
+            }
         }
     }
 
@@ -763,7 +766,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = makeMenuBarCatIcon()
-            button.toolTip = L("KuroCat 黑猫键盘桌宠", "KuroCat Desktop Pet", "KuroCat — питомец-котик")
+            button.toolTip = L("\(AppIdentity.displayName) 桌宠", "\(AppIdentity.displayName) Desktop Pet", "\(AppIdentity.displayName) — питомец-котик")
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -926,35 +929,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         changelogItem.target = self
         menu.addItem(changelogItem)
 
-        if let ver = availableUpdateVersion {
-            let title = isUpdating
-                ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...", "⏳ Загрузка обновления \(ver)...")
-                : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 Update Available \(ver) — Click to Update", "🆕 Доступно обновление \(ver) — нажмите, чтобы обновить")
-            let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
-            updateItem.target = self
-            updateItem.isEnabled = !isUpdating
-            menu.addItem(updateItem)
+        if usesUpstreamUpdates {
+            if let ver = availableUpdateVersion {
+                let title = isUpdating
+                    ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...", "⏳ Загрузка обновления \(ver)...")
+                    : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 Update Available \(ver) — Click to Update", "🆕 Доступно обновление \(ver) — нажмите, чтобы обновить")
+                let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
+                updateItem.target = self
+                updateItem.isEnabled = !isUpdating
+                menu.addItem(updateItem)
+            } else {
+                let checkTitle = isCheckingUpdates
+                    ? tr("⏳ 正在检查更新...", "⏳ Checking for Updates...", "⏳ Проверка обновлений...")
+                    : tr("检查更新 (v\(currentAppVersion))", "Check for Updates (v\(currentAppVersion))", "Проверить обновления (v\(currentAppVersion))")
+                let checkItem = NSMenuItem(
+                    title: checkTitle,
+                    action: #selector(manualCheckForUpdates),
+                    keyEquivalent: ""
+                )
+                checkItem.target = self
+                checkItem.isEnabled = !isCheckingUpdates
+                menu.addItem(checkItem)
+            }
         } else {
-            let checkTitle = isCheckingUpdates
-                ? tr("⏳ 正在检查更新...", "⏳ Checking for Updates...", "⏳ Проверка обновлений...")
-                : tr("检查更新 (v\(currentAppVersion))", "Check for Updates (v\(currentAppVersion))", "Проверить обновления (v\(currentAppVersion))")
-            let checkItem = NSMenuItem(
-                title: checkTitle,
-                action: #selector(manualCheckForUpdates),
+            let releaseItem = NSMenuItem(
+                title: tr("猫窝发布页", "猫窝 Releases", "Выпуски 猫窝"),
+                action: #selector(openForkReleases),
                 keyEquivalent: ""
             )
-            checkItem.target = self
-            checkItem.isEnabled = !isCheckingUpdates
-            menu.addItem(checkItem)
+            releaseItem.target = self
+            menu.addItem(releaseItem)
         }
 
         menu.addItem(.separator())
 
-        let relaunchItem = NSMenuItem(title: tr("重启 KuroCat", "Restart KuroCat", "Перезапустить KuroCat"), action: #selector(relaunchApp), keyEquivalent: "")
+        let relaunchItem = NSMenuItem(title: tr("重启猫窝", "Restart 猫窝", "Перезапустить 猫窝"), action: #selector(relaunchApp), keyEquivalent: "")
         relaunchItem.target = self
         menu.addItem(relaunchItem)
 
-        let quitItem = NSMenuItem(title: tr("退出 KuroCat", "Quit KuroCat", "Выйти из KuroCat"), action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: tr("退出猫窝", "Quit 猫窝", "Выйти из 猫窝"), action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -1210,10 +1223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let alert = NSAlert()
             alert.messageText = L("已授权，键盘监听启动失败", "Permission granted, but keyboard monitoring failed to start", "Доступ выдан, но отслеживание клавиатуры не запустилось")
             alert.informativeText = L(
-                "请重启 KuroCat，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)",
-                "Restart KuroCat so macOS can set up keyboard monitoring again.\nApp location: \(Bundle.main.bundlePath)",
-                "Перезапустите KuroCat, чтобы macOS заново включила отслеживание клавиатуры.\nРасположение приложения: \(Bundle.main.bundlePath)")
-            alert.addButton(withTitle: L("重启 KuroCat", "Restart KuroCat", "Перезапустить KuroCat"))
+                "请重启猫窝，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)",
+                "Restart 猫窝 so macOS can set up keyboard monitoring again.\nApp location: \(Bundle.main.bundlePath)",
+                "Перезапустите 猫窝, чтобы macOS заново включила отслеживание клавиатуры.\nРасположение приложения: \(Bundle.main.bundlePath)")
+            alert.addButton(withTitle: L("重启猫窝", "Restart 猫窝", "Перезапустить 猫窝"))
             alert.addButton(withTitle: L("打开输入监控", "Open Input Monitoring", "Открыть «Мониторинг ввода»"))
             alert.addButton(withTitle: L("取消", "Cancel", "Отмена"))
             let response = runModalAlert(alert)
@@ -1229,9 +1242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusItemToolTip() {
         guard let button = statusItem?.button else { return }
         if isPetVisible {
-            button.toolTip = L("KuroCat 黑猫键盘桌宠", "KuroCat Desktop Pet", "KuroCat — питомец-котик")
+            button.toolTip = L("\(AppIdentity.displayName) 桌宠", "\(AppIdentity.displayName) Desktop Pet", "\(AppIdentity.displayName) — питомец-котик")
         } else {
-            button.toolTip = L("KuroCat 黑猫键盘桌宠（已隐藏 · 点击菜单「显示桌宠」唤回）", "KuroCat (Hidden — Click to Show Pet)", "KuroCat (скрыт — выберите «Показать питомца» в меню)")
+            button.toolTip = L("\(AppIdentity.displayName)（已隐藏 · 点击菜单「显示桌宠」唤回）", "\(AppIdentity.displayName) (Hidden — Click to Show Pet)", "\(AppIdentity.displayName) (скрыт — выберите «Показать питомца» в меню)")
         }
     }
 
@@ -1360,7 +1373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launchAgentURL: URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        return dir.appendingPathComponent("com.chanke.kurocat.plist")
+        return dir.appendingPathComponent(AppIdentity.bundleIdentifier + ".plist")
     }
 
     private func isAutoStartEnabled() -> Bool {
@@ -1376,7 +1389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let appPath = Bundle.main.bundlePath
                 let plist: [String: Any] = [
-                    "Label": "com.chanke.kurocat",
+                    "Label": AppIdentity.bundleIdentifier,
                     "ProgramArguments": ["/usr/bin/open", "-a", appPath],
                     "RunAtLoad": true,
                     "KeepAlive": false
@@ -1931,13 +1944,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         checkForUpdates(manual: true)
     }
 
+    @objc private func openForkReleases() {
+        if let url = URL(string: "https://github.com/bushwineric/maowo/releases") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc private func openChangelog() {
         showChangelog()
     }
 
     private func showChangelog() {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
-        let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
+        let title = L("猫窝 v\(currentAppVersion) 更新日志", "What's New in 猫窝 v\(currentAppVersion)", "Что нового в 猫窝 v\(currentAppVersion)")
         let message = L(
             "• 屏幕贴边扒边：把小猫拖到屏幕四边外沿会自动扒住边缘、只露眼睛和双前爪，鼠标靠近会悄悄探头，拖回即可解锁（设置 → 互动可关闭）。\n\n• 密码框安全输入闭眼：输入密码时小猫自动闭眼，并暂停敲键动画、键帽气泡、按键音效与今日击键统计，保护隐私。\n\n• 系统「正在播放」耳机识别：macOS 改用 Now Playing（支持浏览器与汽水音乐、无权限弹窗），不再被 GarageBand / Logic 空闲音频引擎误触发戴耳机。\n\n• 体验与稳定性修复：隐藏或屏幕休眠时自动停呼噜、优化按键变体与音频引擎重试退避。",
             "• Edge Peek: Drag the cat past any screen edge to cling with only its eyes and paws peeking out; hover near the edge to peek further and drag back to release (configurable in Settings → Interaction).\n\n• Password-Field Eye Closure: Automatically closes the cat's eyes and pauses typing animations, keycap bubbles, key sounds, and keystroke counters while a password field is focused.\n\n• System Now Playing Headphone Detection: Uses macOS Now Playing (works with browsers & Soda Music, no extra permissions) and stops DAWs like GarageBand/Logic from triggering headphones while idle.\n\n• Reliability & Audio Fixes: Stops purr when hidden or display sleeps, rotates key-sound variants without back-to-back repeats, and adds audio engine retry backoff.",
@@ -2110,6 +2129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func checkForUpdates(manual: Bool) {
+        guard usesUpstreamUpdates else { return }
         if isCheckingUpdates {
             if manual { pendingManualUpdateCheck = true }
             return
@@ -2294,6 +2314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performInAppUpdate() {
+        guard usesUpstreamUpdates else { return }
         guard !isUpdating else { return }
         guard let expectedSHA = availableAssetSHA256, Self.isLowerHex64(expectedSHA),
               let githubURL = availableAssetGitHubURL else {
@@ -2589,7 +2610,7 @@ private final class UpdatePromptWindowController: NSWindowController, NSWindowDe
             backing: .buffered,
             defer: false
         )
-        win.title = L("KuroCat 更新提醒", "KuroCat Update", "Обновление KuroCat")
+        win.title = L("猫窝更新提醒", "猫窝 Update", "Обновление 猫窝")
         win.isReleasedWhenClosed = false
         super.init(window: win)
         win.delegate = self
