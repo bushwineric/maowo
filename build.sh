@@ -183,11 +183,11 @@ sign_bundle() {
     codesign --force --sign "$identity" "$FRAMEWORKS_DIR/MediaRemoteAdapter.framework"
     codesign --force --sign "$identity" --identifier "$BUNDLE_ID.mediaremote-testclient" \
         "$MACOS_DIR/MediaRemoteAdapterTestClient"
+    # Signing nested code can refresh Finder metadata in synced folders.
+    xattr -dr com.apple.FinderInfo "$APP_BUNDLE" 2>/dev/null || true
     codesign --force --sign "$identity" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 }
 
-# File Provider can attach Finder metadata to newly created app bundles.
-xattr -dr com.apple.FinderInfo "$APP_BUNDLE" 2>/dev/null || true
 if [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
     sign_bundle "$SIGN_IDENTITY"
