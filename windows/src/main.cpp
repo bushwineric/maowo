@@ -92,7 +92,9 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.2";
+constexpr const wchar_t* APP_VERSION = L"1.7.3";
+constexpr const wchar_t* FORK_RELEASE_URL = L"https://github.com/bushwineric/maowo/releases";
+constexpr bool kUseUpstreamUpdates = false;
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -169,7 +171,9 @@ enum MenuCmd : UINT {
     CMD_TABLET_OFF,
     CMD_IMPORT_SKIN,
     CMD_OPEN_WORKSHOP,
-    CMD_OPEN_WEBSITE,
+    CMD_TOGGLE_SKIN_ROTATION,
+    CMD_COAT_CARTOON,
+    CMD_COAT_REALISTIC,
     CMD_OPEN_SKINS_DIR,
     CMD_IMPORT_KB,
     CMD_OPEN_KB_PLAZA,
@@ -366,6 +370,7 @@ struct AppState {
 
     // Robustness against games, Win+L, sleep and display changes
     double nextFrameTime = 0.0;
+    double nextSkinRotationTime = 0.0;
     double lastRenderTime = 0.0;
     double nextHousekeepingTime = 0.0;
     double pendingTopmostTime = 0.0;
@@ -571,6 +576,8 @@ bool hasVisibleWindowAbove(HWND hwnd) {
 /// Name shown in the UI. Built-in coats are translated; imported skins keep their author-given name.
 std::wstring localizedSkinName(int lang, const SkinSpec& skin) {
     if (skin.builtIn) {
+        if (skin.id == "builtin:maowo-cartoon") return pickLang(lang, L"卡通傻猫", L"Cartoon Cat", L"Мультяшный кот");
+        if (skin.id == "builtin:maowo-realistic") return pickLang(lang, L"真实傻猫", L"Realistic Cat", L"Реалистичный кот");
         if (skin.id == "builtin:0") return pickLang(lang, L"\u7ECF\u5178\u5C0F\u9ED1\u732B", L"Classic Black Cat", L"Классический чёрный кот");
         if (skin.id == "builtin:1") return pickLang(lang, L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот");
         if (skin.id == "builtin:2") return pickLang(lang, L"\u7F8E\u77ED\uFF08\u94F6\u864E\u6591\u52A0\u767D\uFF09", L"Silver Tabby Shorthair", L"Серебристый табби с белым");
@@ -1766,6 +1773,29 @@ const SkinSpec& activeSkin(const AppState& app) {
     if (!app.settings.customSkin.empty())
         if (const SkinSpec* s = app.skins.find(app.settings.customSkin)) return *s;
     return builtInSkin(app.settings.coatTheme);
+}
+
+constexpr CatCoatTheme kCoatDisplayOrder[] = {
+    CatCoatTheme::CartoonCat, CatCoatTheme::RealisticCat,
+    CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair,
+    CatCoatTheme::OrangeWhite, CatCoatTheme::Dazed, CatCoatTheme::Tabby,
+};
+constexpr int kCoatCount = sizeof(kCoatDisplayOrder) / sizeof(kCoatDisplayOrder[0]);
+constexpr double kSkinRotationSeconds = 30 * 60;
+
+void applyCoatTheme(CatSettings& settings, CatCoatTheme coat) {
+    settings.overrideSkinIris = false;
+    settings.customSkin.clear();
+    settings.coatTheme = coat;
+    switch (coat) {
+        case CatCoatTheme::ClassicBlack: settings.eyeTheme = EyeColorTheme::NeonChartreuse; break;
+        case CatCoatTheme::Siamese: settings.eyeTheme = EyeColorTheme::SiameseBlue; break;
+        case CatCoatTheme::Shorthair: settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
+        case CatCoatTheme::Dazed: settings.eyeTheme = EyeColorTheme::SoftAmber; break;
+        case CatCoatTheme::Tabby: settings.eyeTheme = EyeColorTheme::OliveGold; break;
+        default: settings.eyeTheme = EyeColorTheme::WarmAmber; break;
+    }
+    settings.saveToRegistry();
 }
 
 const KeyboardSkinSpec& builtInKeyboardSkin(KeyboardTheme theme) {
@@ -3781,24 +3811,21 @@ void rebuildCombosAndSync(AppState& app) {
     const int lang = app.settings.language;
     auto tr = [&](const wchar_t* zh, const wchar_t* eng, const wchar_t* ru) -> const wchar_t* { return pickLang(lang, zh, eng, ru); };
 
-    // Coat / Skin combo (6 built-in + imported)
+    // Coat / Skin combo (built-in + imported)
     HWND coatCb = GetDlgItem(hwnd, ID_COAT_COMBO);
     if (coatCb) {
         SendMessageW(coatCb, CB_RESETCONTENT, 0, 0);
-        const wchar_t* builtins[6] = {
-            tr(L"\u7ECF\u5178\u5C0F\u9ED1\u732B", L"Classic Black Cat", L"Классический чёрный кот"),
-            tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот"),
-            tr(L"\u7F8E\u77ED\u94F6\u864E\u6591", L"Silver Tabby Shorthair", L"Серебристый табби с белым"),
-            tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"),
-            tr(L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот"),
-            tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот")
-        };
-        for (int i = 0; i < 6; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
-        int sel = (int)app.settings.coatTheme;
+        int sel = 0;
+        for (int i = 0; i < kCoatCount; ++i) {
+            const auto coat = kCoatDisplayOrder[i];
+            const auto label = localizedSkinName(lang, builtInSkin(coat));
+            SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)label.c_str());
+            if (coat == app.settings.coatTheme) sel = i;
+        }
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(app.skins.skins[i])).c_str());
             if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) {
-                sel = 6 + (int)i;
+                sel = kCoatCount + (int)i;
             }
         }
         SendMessageW(coatCb, CB_SETCURSEL, (WPARAM)sel, 0);
@@ -4416,21 +4443,12 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
                 if (id == ID_COAT_COMBO) {
                     app->settings.overrideSkinIris = false;
-                    if (sel < 6) {
-                        app->settings.customSkin.clear();
-                        app->settings.coatTheme = (CatCoatTheme)sel;
-                        switch (app->settings.coatTheme) {
-                            case CatCoatTheme::ClassicBlack: app->settings.eyeTheme = EyeColorTheme::NeonChartreuse; break;
-                            case CatCoatTheme::Siamese:      app->settings.eyeTheme = EyeColorTheme::SiameseBlue; break;
-                            case CatCoatTheme::Shorthair:    app->settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
-                            case CatCoatTheme::OrangeWhite:  app->settings.eyeTheme = EyeColorTheme::WarmAmber; break;
-                            case CatCoatTheme::Dazed:        app->settings.eyeTheme = EyeColorTheme::SoftAmber; break;
-                            case CatCoatTheme::Tabby:        app->settings.eyeTheme = EyeColorTheme::OliveGold; break;
-                        }
-                    } else if ((size_t)(sel - 6) < app->skins.skins.size()) {
-                        app->settings.customSkin = app->skins.skins[sel - 6].id;
+                    if (sel < kCoatCount) {
+                        applyCoatTheme(app->settings, kCoatDisplayOrder[sel]);
+                    } else if ((size_t)(sel - kCoatCount) < app->skins.skins.size()) {
+                        app->settings.customSkin = app->skins.skins[sel - kCoatCount].id;
+                        app->settings.saveToRegistry();
                     }
-                    app->settings.saveToRegistry();
                     refreshDressingRoom(*app);
                     refreshSettingsWindow(*app);
                 } else if (id == ID_EYE_COMBO && sel <= (int)EyeColorTheme::OliveGold) {
@@ -5307,15 +5325,9 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
-        L"• 屏幕贴边扒边与密码框闭眼：拖到屏幕四边外沿会扒住边缘只露眼睛和双前爪（鼠标靠近探头、拖回解锁）；聚焦密码框时自动闭眼并暂停按键动画、键帽气泡、按键音效与击键统计。\n\n"
-        L"• 设置窗口全面重绘 + 系统 SMTC 耳机识别：开关、下拉框与滑块统一自绘外观（浅/深色随系统、离屏防闪烁）；耳机检测结合系统 SMTC 与会话峰值，支持浏览器播放并避免 DAW 空闲误触发。\n\n"
-        L"• 稳定性与输入/音频修复：修复跨不同 DPI 显示器拖拽弹回原屏、Colemak 等自定义键盘布局重复键/提前释放、OBS 隐藏桌面视线与触摸判定、隐藏停呼噜，以及 48 kHz 立体声预填充音频缓冲优化。",
-        L"• Edge Peek & Password Privacy: Drag the cat past any screen edge to cling with eyes and paws peeking out; focusing a password field automatically closes its eyes and pauses key visuals, sounds, and counters.\n\n"
-        L"• Restyled Settings & SMTC Headphone Detection: Unified owner-drawn switches, dropdowns, and sliders with flicker-free painting; headphone detection combines Windows SMTC with per-session audio peaks so browsers work without idle DAW false positives.\n\n"
-        L"• Input, Audio & Multi-DPI Fixes: Fixed snap-back when dragging across different-DPI monitors, duplicate/early-released keys on custom layouts like Colemak, OBS desktop-hide gaze/petting, hidden-state purr silencing, and stereo prefilled waveOut buffering.",
-        L"• Выглядывание из-за края и закрытие глаз на паролях: перетащите кота за край экрана, чтобы он выглядывал лапками и глазами; в полях пароля кот закрывает глаза и ставит на паузу анимацию, звук и счётчик клавиш.\n\n"
-        L"• Обновлённые настройки и наушники через SMTC: единая отрисовка переключателей, списков и ползунков без мерцания; наушники определяются через системный SMTC и пики сессий (работают браузеры без ложных срабатываний DAW).\n\n"
-        L"• Исправления: перетаскивание между мониторами с разным DPI, повторы клавиш на раскладках вроде Colemak, взгляд при скрытии в OBS, отключение мурлыканья при скрытии и стереобуферизация waveOut."
+        L"• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
+        L"• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
+        L"• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
     );
     showUpdateResultWindow(
         app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
@@ -5473,6 +5485,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
     HMENU coatMenu = CreatePopupMenu();
     bool customActive = app.skins.find(app.settings.customSkin) != nullptr;
     auto coatCheck = [&](CatCoatTheme c) -> UINT { return !customActive && app.settings.coatTheme == c ? MF_CHECKED : 0; };
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::CartoonCat), CMD_COAT_CARTOON,
+                tr(L"卡通傻猫", L"Cartoon Cat", L"Мультяшный кот"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::RealisticCat), CMD_COAT_REALISTIC,
+                tr(L"真实傻猫", L"Realistic Cat", L"Реалистичный кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::ClassicBlack), CMD_COAT_BLACK, tr(L"\u7ECF\u5178\u5C0F\u9ED1\u732B (\u539F\u7248)", L"Classic Black Cat", L"Классический чёрный кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Siamese), CMD_COAT_SIAMESE, tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Shorthair), CMD_COAT_SHORTHAIR, tr(L"\u7F8E\u77ED\uFF08\u94F6\u864E\u6591\u52A0\u767D\uFF09", L"Silver Tabby Shorthair", L"Серебристый табби с белым"));
@@ -5509,9 +5525,8 @@ void showContextMenu(AppState& app, POINT screenPt) {
         tr(L"\U0001F3A8 \u76AE\u80A4\u5DE5\u574A\uFF08\u5236\u4F5C\u76AE\u80A4\uFF09\u2026",
            L"\U0001F3A8 Skin Workshop (Create Skins)...", L"\U0001F3A8 Мастерская скинов (создать свой)..."));
 
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_WEBSITE,
-        tr(L"\U0001F310 \u8F6F\u4EF6\u5B98\u7F51 (kurocat.cc)",
-           L"\U0001F310 Website (kurocat.cc)", L"\U0001F310 Сайт (kurocat.cc)"));
+    AppendMenuW(menu, MF_STRING | (app.settings.automaticSkinRotation ? MF_CHECKED : 0), CMD_TOGGLE_SKIN_ROTATION,
+        tr(L"每 30 分钟自动换肤", L"Rotate Skins Every 30 Minutes", L"Менять скин каждые 30 минут"));
 
     AppendMenuW(menu, MF_STRING | (app.settings.levelKeyboard ? MF_CHECKED : 0), CMD_TOGGLE_LEVEL_KEYBOARD,
         tr(L"\u952E\u76D8\u6C34\u5E73\u6446\u653E", L"Level Keyboard", L"Ровная клавиатура"));
@@ -5694,8 +5709,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
         case CMD_OPEN_WORKSHOP:
             ShellExecuteW(nullptr, L"open", L"https://chanke17.github.io/KuroCat-Workshop/", nullptr, nullptr, SW_SHOWNORMAL);
             break;
-        case CMD_OPEN_WEBSITE:
-            ShellExecuteW(nullptr, L"open", L"https://kurocat.cc", nullptr, nullptr, SW_SHOWNORMAL);
+        case CMD_TOGGLE_SKIN_ROTATION:
+            app.settings.automaticSkinRotation = !app.settings.automaticSkinRotation;
+            app.nextSkinRotationTime = nowSeconds() + kSkinRotationSeconds;
+            app.settings.saveToRegistry();
             break;
         case CMD_OPEN_SKINS_DIR:
             SkinLibrary::ensureDir();
@@ -5711,42 +5728,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
             KeyboardSkinLibrary::ensureDir();
             ShellExecuteW(nullptr, L"open", KeyboardSkinLibrary::directory().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             break;
-        case CMD_COAT_BLACK:
-            app.settings.overrideSkinIris = false;
-            app.settings.customSkin.clear();
-            app.settings.coatTheme = CatCoatTheme::ClassicBlack;
-            app.settings.eyeTheme = EyeColorTheme::NeonChartreuse;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_SIAMESE:
-            app.settings.overrideSkinIris = false;
-            app.settings.customSkin.clear();
-            app.settings.coatTheme = CatCoatTheme::Siamese;
-            app.settings.eyeTheme = EyeColorTheme::SiameseBlue;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_TABBY:
-            app.settings.overrideSkinIris = false;
-            app.settings.customSkin.clear();
-            app.settings.coatTheme = CatCoatTheme::Tabby;
-            app.settings.eyeTheme = EyeColorTheme::OliveGold;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_SHORTHAIR:
-        case CMD_COAT_ORANGE_WHITE:
-            app.settings.overrideSkinIris = false;
-            app.settings.customSkin.clear();
-            app.settings.coatTheme = cmd == CMD_COAT_SHORTHAIR ? CatCoatTheme::Shorthair : CatCoatTheme::OrangeWhite;
-            app.settings.eyeTheme = cmd == CMD_COAT_SHORTHAIR ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_DAZED:
-            app.settings.overrideSkinIris = false;
-            app.settings.customSkin.clear();
-            app.settings.coatTheme = CatCoatTheme::Dazed;
-            app.settings.eyeTheme = EyeColorTheme::SoftAmber;
-            app.settings.saveToRegistry();
-            break;
+        case CMD_COAT_CARTOON: applyCoatTheme(app.settings, CatCoatTheme::CartoonCat); break;
+        case CMD_COAT_REALISTIC: applyCoatTheme(app.settings, CatCoatTheme::RealisticCat); break;
+        case CMD_COAT_BLACK: applyCoatTheme(app.settings, CatCoatTheme::ClassicBlack); break;
+        case CMD_COAT_SIAMESE: applyCoatTheme(app.settings, CatCoatTheme::Siamese); break;
+        case CMD_COAT_TABBY: applyCoatTheme(app.settings, CatCoatTheme::Tabby); break;
+        case CMD_COAT_SHORTHAIR: applyCoatTheme(app.settings, CatCoatTheme::Shorthair); break;
+        case CMD_COAT_ORANGE_WHITE: applyCoatTheme(app.settings, CatCoatTheme::OrangeWhite); break;
+        case CMD_COAT_DAZED: applyCoatTheme(app.settings, CatCoatTheme::Dazed); break;
         case CMD_EYE_SOFT_AMBER: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::SoftAmber; app.settings.saveToRegistry(); break;
         case CMD_EYE_REFERENCE_HAZEL: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::ReferenceHazel; app.settings.saveToRegistry(); break;
         case CMD_EYE_OLIVE_GOLD: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::OliveGold; app.settings.saveToRegistry(); break;
@@ -5788,7 +5777,9 @@ void showContextMenu(AppState& app, POINT screenPt) {
             showChangelogWindow(app);
             break;
         case CMD_CHECK_UPDATE:
-            if (app.menuOwnerHwnd && !app.isManualUpdateCheck) {
+            if (!kUseUpstreamUpdates) {
+                ShellExecuteW(nullptr, L"open", FORK_RELEASE_URL, nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (app.menuOwnerHwnd && !app.isManualUpdateCheck) {
                 app.isManualUpdateCheck = startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
             }
             break;
@@ -6438,6 +6429,15 @@ double desiredFrameInterval(const AppState& app, double now) {
 /// keeps the cat alive while a menu / message box runs its own modal loop).
 void renderIfDue(AppState& app) {
     double now = nowSeconds();
+    if (app.settings.automaticSkinRotation && now >= app.nextSkinRotationTime) {
+        app.nextSkinRotationTime = now + kSkinRotationSeconds;
+        const bool isCartoon = app.settings.customSkin.empty() && app.settings.coatTheme == CatCoatTheme::CartoonCat;
+        applyCoatTheme(app.settings, isCartoon ? CatCoatTheme::RealisticCat : CatCoatTheme::CartoonCat);
+        refreshDressingRoom(app);
+        refreshSettingsWindow(app);
+        app.forceRedraw = true;
+        app.nextFrameTime = now;
+    }
     if (now < app.nextFrameTime) return;
     double interval = desiredFrameInterval(app, now);
     app.nextFrameTime = (now - app.nextFrameTime < interval) ? app.nextFrameTime + interval
@@ -7262,6 +7262,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     AppState app;
     g_app = &app;
     app.settings.loadFromRegistry();
+    app.nextSkinRotationTime = nowSeconds() + kSkinRotationSeconds;
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.purrVolume);
     SkinLibrary::customDir() = utf8ToWide(app.settings.customSkinsDir);
@@ -7414,7 +7415,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // Global shortcut Ctrl+Alt+Shift+P to toggle full click-through anytime!
     if (app.menuOwnerHwnd) {
         RegisterHotKey(app.menuOwnerHwnd, HOTKEY_CLICKTHROUGH_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'P');
-        startAsyncUpdateCheck(app.menuOwnerHwnd, false, 2500);
+        if (kUseUpstreamUpdates) startAsyncUpdateCheck(app.menuOwnerHwnd, false, 2500);
     }
 
     app.lastTickTime = nowSeconds();

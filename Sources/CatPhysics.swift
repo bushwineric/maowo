@@ -38,6 +38,8 @@ extension KeyboardTheme {
 extension CatCoatTheme {
     var localizedName: String {
         switch self {
+        case .cartoonCat: return L(rawValue, "Cartoon Cat", "Мультяшный кот")
+        case .realisticCat: return L(rawValue, "Realistic Cat", "Реалистичный кот")
         case .classicBlack: return L(rawValue, "Classic Black Cat", "Классический чёрный кот")
         case .siamese: return L(rawValue, "Siamese Cat", "Сиамский кот")
         case .shorthair: return L(rawValue, "Silver Tabby Shorthair", "Серебристый табби с белым")
@@ -81,6 +83,8 @@ enum KeyboardMarqueeMode: Int, CaseIterable {
 }
 
 enum CatCoatTheme: String, CaseIterable {
+    case cartoonCat = "卡通傻猫"
+    case realisticCat = "真实傻猫"
     case classicBlack = "经典小黑猫 (原版)"
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
@@ -181,6 +185,9 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(purrVolume, forKey: "KuroCat.PurrVolume") }
     }
     /// 换肤时的动画：新猫从左侧滑入 → 两只猫顶头 → 旧猫从右侧滑出
+    var automaticSkinRotation: Bool {
+        didSet { UserDefaults.standard.set(automaticSkinRotation, forKey: "KuroCat.AutomaticSkinRotation") }
+    }
     var skinSwapAnimation: Bool {
         didSet { UserDefaults.standard.set(skinSwapAnimation, forKey: "KuroCat.SkinSwapAnimation") }
     }
@@ -346,6 +353,7 @@ final class CatSettings {
         keySoundVolume = max(0, min(100, d.object(forKey: "KuroCat.KeySoundVolume") as? Int ?? 60))
         purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
         purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))
+        automaticSkinRotation = d.bool(forKey: "KuroCat.AutomaticSkinRotation")
         skinSwapAnimation = d.object(forKey: "KuroCat.SkinSwapAnimation") as? Bool ?? true
         levelKeyboard = d.object(forKey: "KuroCat.LevelKeyboard") as? Bool ?? true
         KeyboardLayout.levelKeyboard = levelKeyboard
@@ -371,14 +379,24 @@ final class CatSettings {
         hourlyAnnouncement = d.object(forKey: "KuroCat.HourlyAnnouncement") as? Bool ?? true
         let savedScale = d.double(forKey: "KuroCat.Scale")
         scale = savedScale > 0.3 ? CGFloat(savedScale) : 1.0
-        coatTheme = CatCoatTheme(rawValue: d.string(forKey: "KuroCat.CoatTheme") ?? "") ?? .classicBlack
+        coatTheme = CatCoatTheme(rawValue: d.string(forKey: "KuroCat.CoatTheme") ?? "") ?? .cartoonCat
         keyboardTheme = KeyboardTheme(rawValue: d.string(forKey: "KuroCat.KeyboardTheme") ?? "") ?? .classicMilk
         let savedEye = d.string(forKey: "KuroCat.EyeTheme") ?? ""
-        eyeTheme = EyeColorTheme.saved(savedEye)
+        if savedEye.isEmpty && (coatTheme == .cartoonCat || coatTheme == .realisticCat) {
+            eyeTheme = .warmAmber
+        } else {
+            eyeTheme = EyeColorTheme.saved(savedEye)
+        }
         overrideSkinIris = d.object(forKey: "KuroCat.OverrideSkinIris") as? Bool ?? false
         customSkin = d.string(forKey: "KuroCat.CustomSkin") ?? ""
         customKeyboard = d.string(forKey: "KuroCat.CustomKeyboard") ?? ""
         customSkinsDirectory = d.string(forKey: SkinLibrary.customDirectoryKey) ?? ""
+        if let bundledCoat = SkinSpec.bundledCoat(forContentID: customSkin) {
+            coatTheme = bundledCoat
+            customSkin = ""
+            d.set(bundledCoat.rawValue, forKey: "KuroCat.CoatTheme")
+            d.set("", forKey: "KuroCat.CustomSkin")
+        }
     }
 }
 
@@ -2106,6 +2124,8 @@ extension SkinSpec {
     var localizedName: String {
         guard builtIn else { return name }
         switch id {
+        case "builtin:maowo-cartoon": return CatCoatTheme.cartoonCat.localizedName
+        case "builtin:maowo-realistic": return CatCoatTheme.realisticCat.localizedName
         case "builtin:0": return L(name, "Classic Black Cat", "Классический чёрный кот")
         case "builtin:1": return L(name, "Siamese Cat", "Сиамский кот")
         case "builtin:2": return L(name, "Silver Tabby Shorthair", "Серебристый табби с белым")
@@ -2179,7 +2199,31 @@ struct SkinSpec {
 
     // MARK: Built-in coats (exact colours of the pre-SkinSpec CoreGraphics renderer)
 
-    static func builtIn(_ coat: CatCoatTheme) -> SkinSpec { builtIns[coat] ?? builtIns[.classicBlack]! }
+    static func builtIn(_ coat: CatCoatTheme) -> SkinSpec {
+        bundledCoats[coat]?.skin ?? builtIns[coat] ?? builtIns[.classicBlack]!
+    }
+
+    static func bundledCoat(forContentID id: String) -> CatCoatTheme? {
+        guard !id.isEmpty else { return nil }
+        return bundledCoats.first { $0.value.contentID == id }?.key
+    }
+
+    private static let bundledCoats: [CatCoatTheme: (skin: SkinSpec, contentID: String)] = {
+        var coats: [CatCoatTheme: (skin: SkinSpec, contentID: String)] = [:]
+        let assets: [(CatCoatTheme, String, String)] = [
+            (.cartoonCat, "cartoon-cat", "builtin:maowo-cartoon"),
+            (.realisticCat, "realistic-cat", "builtin:maowo-realistic"),
+        ]
+        for (coat, resource, id) in assets {
+            guard let url = Bundle.main.url(forResource: resource, withExtension: "kurocat", subdirectory: "BuiltInSkins"),
+                  var skin = try? SkinSpec.load(contentsOf: url) else { continue }
+            let contentID = skin.id
+            skin.id = id
+            skin.builtIn = true
+            coats[coat] = (skin, contentID)
+        }
+        return coats
+    }()
 
     private static let builtIns: [CatCoatTheme: SkinSpec] = {
         let black = SkinColor.rgba(0.085, 0.085, 0.095)
@@ -2662,6 +2706,7 @@ final class SkinLibrary {
         let files = (try? fm.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: nil)) ?? []
         skins = files.filter { $0.pathExtension == "kurocat" }
             .compactMap { try? SkinSpec.load(contentsOf: $0) }
+            .filter { SkinSpec.bundledCoat(forContentID: $0.id) == nil }
             .sorted { $0.name < $1.name }
         revision += 1
     }
@@ -2676,6 +2721,7 @@ final class SkinLibrary {
         if let size = attrs?[.size] as? NSNumber, size.intValue > SkinSpec.maxFileBytes { throw SkinError(message: L("皮肤文件超过 2 MB 上限", "The skin file is larger than the 2 MB limit", "Файл скина больше допустимых 2 МБ")) }
         guard let data = try? Data(contentsOf: url) else { throw SkinError(message: L("无法打开这个文件", "Couldn't open this file", "Не удалось открыть файл")) }
         let spec = try SkinSpec.parse(data)
+        if SkinSpec.bundledCoat(forContentID: spec.id) != nil { return spec.id }
         do {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
             try data.write(to: Self.directory.appendingPathComponent("\(spec.id).kurocat"), options: .atomic)

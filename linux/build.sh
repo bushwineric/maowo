@@ -7,8 +7,9 @@ OUT="$ROOT/kurocat"
 echo "==> Building KuroCat for Linux (C++17 / GTK3 + Cairo + XInput2 + evdev)..."
 # Release builds run inside Debian 10 (glibc 2.28 / GCC 8, see .github/workflows/build.yml) so the
 # binary also starts on 统信 UOS 20 and 银河麒麟 V10, whose glibc is older than Ubuntu 22.04's.
-g++ -std=c++17 -O2 -Wall -Wextra \
-    "$ROOT/src/main.cpp" \
+cd "$ROOT"
+g++ -std=c++17 -O2 -Wall -Wextra -DMAOWO_EMBED_SKINS \
+    "$ROOT/src/main.cpp" "$ROOT/src/BundledSkinData.S" \
     -o "$OUT" \
     $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) \
     -lpthread -ldl

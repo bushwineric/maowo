@@ -67,6 +67,24 @@ func frame(_ coat: CatCoatTheme,_ eye:EyeColorTheme,_ state:Int,_ legacy:Bool = 
 }
 func pixels(_ c:CGContext)->[UInt8] {Array(UnsafeBufferPointer(start:c.data!.assumingMemoryBound(to:UInt8.self),count:720*640*4))}
 func save(_ c:CGContext,_ name:String){let rep=NSBitmapImageRep(cgImage:c.makeImage()!);try! rep.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(name))}
+let bundledCoats = CatCoatTheme.allCases.prefix(2)
+precondition(Array(bundledCoats) == [.cartoonCat, .realisticCat])
+precondition(CatSettings.shared.coatTheme == .cartoonCat && !CatSettings.shared.automaticSkinRotation)
+for (coat, filename) in [(CatCoatTheme.cartoonCat, "cartoon-cat"), (.realisticCat, "realistic-cat")] {
+    let url = Bundle.main.url(forResource: filename, withExtension: "kurocat", subdirectory: "BuiltInSkins")!
+    let imported = try SkinSpec.load(contentsOf: url)
+    let packaged = SkinSpec.builtIn(coat)
+    precondition(packaged.builtIn && packaged.name == imported.name && !packaged.partTextures.isEmpty)
+    precondition(SkinSpec.bundledCoat(forContentID: imported.id) == coat)
+    for state in [0, 1, 3, 4] {
+        let bundled = pixels(frame(coat, .warmAmber, state))
+        RenderSettings.shared.overrideSkin = imported
+        precondition(bundled == pixels(frame(coat, .warmAmber, state)), "Bundled skin render changed: \(coat)")
+        RenderSettings.shared.overrideSkin = nil
+    }
+}
+print("PASS: the two bundled coats are first, render like the imported originals, and begin on Cartoon Cat")
+
 // Password-focus coverage uses the normal seated renderer.
 func irisPixels(_ data: [UInt8]) -> Int {
     var count = 0
@@ -150,7 +168,7 @@ for coat in CatCoatTheme.allCases {
   }
  }
 }
-print("PASS: reaching arms leave the face unchanged across all four skins")
+print("PASS: reaching arms leave the face unchanged across all skins")
 
 for coat in CatCoatTheme.allCases {
  for pose in 1...8 {

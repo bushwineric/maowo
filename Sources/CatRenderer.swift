@@ -15,7 +15,9 @@ enum CatRenderer {
     private static let blackOutlineColor = NSColor(calibratedWhite: 1.0, alpha: 0.96)
     private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
     private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    private static func usesSRGB(_ skin: SkinSpec) -> Bool { !skin.builtIn && skin.author != "KuroCat" }
+    private static func usesSRGB(_ skin: SkinSpec) -> Bool {
+        (!skin.builtIn || skin.id.hasPrefix("builtin:maowo-")) && skin.author != "KuroCat"
+    }
     private static func skinColorSpace(_ skin: SkinSpec) -> CGColorSpace { usesSRGB(skin) ? srgbColorSpace : rgbColorSpace }
     private static func sc(_ c: SkinColor, _ skin: SkinSpec) -> NSColor { usesSRGB(skin) ? c.srgbNS : c.ns }
     private static func sc(_ c: SkinColor, _ alpha: CGFloat, _ skin: SkinSpec) -> NSColor { c.withAlpha(alpha, srgb: usesSRGB(skin)) }

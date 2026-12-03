@@ -6,6 +6,8 @@
 
 ---
 
+**Maowo (猫窝)** — форк [chanke17/KuroCat](https://github.com/chanke17/KuroCat). [Скачать Maowo для macOS (Apple Silicon и Intel)](https://github.com/bushwineric/maowo/releases/latest). Два первых встроенных скина — мультяшный и реалистичный коты. По умолчанию выбран мультяшный, а в контекстном меню можно включить смену каждые 30 минут. Ниже приведена документация исходного проекта.
+
 <p align="center">
   <img src="assets/readme/hero-ru.svg" width="100%" alt="KuroCat — крошечный нативный чёрный кот, который печатает, кликает и играет вместе с вами. macOS, Windows, Linux / UOS.">
 </p>

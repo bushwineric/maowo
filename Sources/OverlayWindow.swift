@@ -2316,6 +2316,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             CatSettings.shared.customSkin = ""
             CatSettings.shared.coatTheme = coat
             switch coat {
+            case .cartoonCat, .realisticCat: CatSettings.shared.eyeTheme = .warmAmber
             case .classicBlack: CatSettings.shared.eyeTheme = .neonChartreuse
             case .siamese: CatSettings.shared.eyeTheme = .siameseBlue
             case .shorthair: CatSettings.shared.eyeTheme = .softAmber

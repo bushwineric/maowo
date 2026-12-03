@@ -43,7 +43,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.2"
+#define KUROCAT_VERSION_STR "1.7.3"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -51,6 +51,8 @@ __attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KU
 // Release page shown when an update cannot be installed automatically. The in-app updater only
 // installs a tarball whose SHA-256 matches the digest GitHub publishes for the release asset
 // (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
+static constexpr const char* FORK_RELEASE_URL = "https://github.com/bushwineric/maowo/releases";
+static constexpr bool kUseUpstreamUpdates = false;
 static constexpr const char* UPDATE_PAGE_URL = "https://github.com/chanke17/KuroCat/releases/latest";
 static constexpr const char* UPDATE_MIRROR_PAGE_URL = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -86,6 +88,7 @@ struct LinuxApp {
     std::string gamepadID;
     bool gamepadDeferred = false;
     SkinLibrary skins;
+    guint skinRotationSource = 0;
     KeyboardSkinLibrary kbLibrary;
     GtkWidget* dressingRoom = nullptr;   // 「换装间」 import window (nullptr when closed)
     GtkWidget* dressingStatus = nullptr;
@@ -1213,6 +1216,8 @@ static void showMessage(GtkMessageType type, const char* title, const std::strin
 /// Name shown in the UI. Built-in coats are translated; imported skins keep their author-given name.
 static std::string localizedSkinName(const SkinSpec& skin) {
     if (skin.builtIn) {
+        if (skin.id == "builtin:maowo-cartoon") return T("卡通傻猫", "Cartoon Cat", "Мультяшный кот");
+        if (skin.id == "builtin:maowo-realistic") return T("真实傻猫", "Realistic Cat", "Реалистичный кот");
         if (skin.id == "builtin:0") return T("经典小黑猫", "Classic Black Cat", "Классический чёрный кот");
         if (skin.id == "builtin:1") return T("挖煤暹罗猫", "Siamese Cat", "Сиамский кот");
         if (skin.id == "builtin:2") return T("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым");
@@ -1223,7 +1228,48 @@ static std::string localizedSkinName(const SkinSpec& skin) {
     return skin.name;
 }
 
+constexpr CatCoatTheme kCoatDisplayOrder[] = {
+    CatCoatTheme::CartoonCat, CatCoatTheme::RealisticCat,
+    CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair, CatCoatTheme::OrangeWhite,
+};
+constexpr int kCoatCount = sizeof(kCoatDisplayOrder) / sizeof(kCoatDisplayOrder[0]);
+
 static void refreshDressingRoom(LinuxApp& app);
+static void refreshSettingsWindow(LinuxApp& app);
+
+static void applyCoatTheme(LinuxApp& app, CatCoatTheme coat) {
+    app.settings.overrideSkinIris = false;
+    app.settings.coatTheme = coat;
+    app.settings.customSkin.clear();
+    switch (coat) {
+        case CatCoatTheme::Siamese: app.settings.eyeTheme = EyeColorTheme::SiameseBlue; break;
+        case CatCoatTheme::ClassicBlack: app.settings.eyeTheme = EyeColorTheme::NeonChartreuse; break;
+        case CatCoatTheme::Shorthair: app.settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
+        default: app.settings.eyeTheme = EyeColorTheme::WarmAmber; break;
+    }
+    app.settings.save();
+    updateInputShape(app);
+    if (app.drawArea) gtk_widget_queue_draw(app.drawArea);
+    refreshDressingRoom(app);
+    refreshSettingsWindow(app);
+}
+
+static void scheduleSkinRotation(LinuxApp& app) {
+    if (app.skinRotationSource) {
+        g_source_remove(app.skinRotationSource);
+        app.skinRotationSource = 0;
+    }
+    if (app.settings.automaticSkinRotation) {
+        app.skinRotationSource = g_timeout_add_seconds(30 * 60, +[](gpointer data) -> gboolean {
+            auto& activeApp = *static_cast<LinuxApp*>(data);
+            const bool isCartoon = activeApp.settings.customSkin.empty() &&
+                                   activeApp.settings.coatTheme == CatCoatTheme::CartoonCat;
+            applyCoatTheme(activeApp, isCartoon ? CatCoatTheme::RealisticCat : CatCoatTheme::CartoonCat);
+            return G_SOURCE_CONTINUE;
+        }, &app);
+    }
+}
+
 static void selectCustomSkin(LinuxApp& app, const std::string& id) {
     app.settings.overrideSkinIris = false;
     app.settings.customSkin = id;
@@ -1250,8 +1296,6 @@ static void setDressingStatus(LinuxApp& app, const std::string& text, int kind) 
     if (kind == 1) gtk_style_context_add_class(sc, "ok");
     if (kind == 2) gtk_style_context_add_class(sc, "err");
 }
-
-static void refreshSettingsWindow(LinuxApp& app);
 
 static std::string abbreviatedSkinsDirText() {
     std::string where = SkinLibrary::dir();
@@ -1810,14 +1854,15 @@ static void refreshSettingsWindow(LinuxApp& app) {
 
     if (app.setCoatCombo) {
         gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(app.setCoatCombo));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("经典小黑猫", "Classic Black Cat", "Классический чёрный кот"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"));
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"));
-        int sel = (int)app.settings.coatTheme;
+        int sel = 0;
+        for (int i = 0; i < kCoatCount; ++i) {
+            const auto coat = kCoatDisplayOrder[i];
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), localizedSkinName(builtInSkin(coat)).c_str());
+            if (coat == app.settings.coatTheme) sel = i;
+        }
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), app.skins.skins[i].name.c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = 4 + (int)i;
+            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = kCoatCount + (int)i;
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(app.setCoatCombo), sel);
     }
@@ -2068,23 +2113,12 @@ static void showSettingsWindow() {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
             if (idx < 0) return;
-            if (idx < 4) {
-                auto coat = (CatCoatTheme)idx;
-                g_app->settings.overrideSkinIris = false;
-                g_app->settings.coatTheme = coat;
-                g_app->settings.customSkin.clear();
-                g_app->settings.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue :
-                    (coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse :
-                    (coat == CatCoatTheme::Shorthair ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber));
-            } else if ((size_t)(idx - 4) < g_app->skins.skins.size()) {
-                g_app->settings.overrideSkinIris = false;
-                g_app->settings.customSkin = g_app->skins.skins[idx - 4].id;
+            if (idx < kCoatCount) {
+                applyCoatTheme(*g_app, kCoatDisplayOrder[idx]);
+            } else if ((size_t)(idx - kCoatCount) < g_app->skins.skins.size()) {
+                selectCustomSkin(*g_app, g_app->skins.skins[idx - kCoatCount].id);
+                refreshSettingsWindow(*g_app);
             }
-            g_app->settings.save();
-            updateInputShape(*g_app);
-            if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
-            refreshDressingRoom(*g_app);
-            refreshSettingsWindow(*g_app);
         }), nullptr);
         gtk_grid_attach(GTK_GRID(g), app.setCoatCombo, 1, r, 1, 1);
         GtkWidget* coatActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -2639,15 +2673,9 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 屏幕贴边扒边与密码框闭眼：拖到屏幕四边外沿会扒住边缘只露眼睛和双前爪（鼠标靠近探头、拖回解锁）；AT-SPI 识别密码框焦点时自动闭眼并暂停按键动画、键帽气泡、按键音效与击键统计。\n\n"
-        "• MPRIS 浏览器耳机识别与字形回退：任意 MPRIS 正在播放的播放器（含浏览器）均可触发耳机；键帽、手柄气泡与编辑缩放提示缺字时通过 PangoCairo 自动回退系统字体并缓存排版。\n\n"
-        "• Wayland/X11 与性能修复：修复 XWayland 全屏检测 BadWindow 崩溃与桌面光标冻结、OBS 隐藏桌面视线与触摸判定、隐藏停呼噜，以及头部烘焙缓存精简与绘制时变换优化。",
-        "• Edge Peek & Password Privacy: Drag the cat past any screen edge to cling with eyes and paws peeking out; AT-SPI password focus closes the cat's eyes and pauses key visuals, sounds, and counters.\n\n"
-        "• MPRIS Headphone Detection & Font Fallback: Any MPRIS player reporting Playing (including browsers) triggers headphones; missing glyphs in keycap, gamepad, and edit labels now fall back via PangoCairo with layout caching.\n\n"
-        "• Wayland/X11 & Performance Fixes: Fixed XWayland fullscreen BadWindow SIGTRAP crash and desktop cursor freeze, OBS desktop-hide gaze/petting, hidden-state purr silencing, and leaner head bake caching.",
-        "• Выглядывание из-за края и закрытие глаз на паролях: перетащите кота за край экрана, чтобы он выглядывал; при фокусе на поле пароля через AT-SPI кот закрывает глаза и приостанавливает анимацию, звук и счётчик клавиш.\n\n"
-        "• Наушники по MPRIS и подбор шрифтов: наушники включаются для любого плеера MPRIS со статусом Playing (включая браузеры); недостающие символы в подсказках клавиш и геймпада подбираются через PangoCairo с кэшированием.\n\n"
-        "• Исправления Wayland/X11 и оптимизация: устранён краш BadWindow при проверке полноэкранного режима и зависание курсора на рабочем столе, исправлен взгляд при скрытии в OBS, отключение мурлыканья при скрытии и оптимизирован кэш головы."
+        "• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
+        "• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
+        "• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
@@ -2709,19 +2737,12 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
             GtkWidget* it = gtk_check_menu_item_new_with_label(lbl);
             gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), !customActive && app.settings.coatTheme == c);
             g_signal_connect(it, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer p) {
-                auto coat = (CatCoatTheme)(intptr_t)p;
-                g_app->settings.overrideSkinIris = false;
-                g_app->settings.coatTheme = coat;
-                g_app->settings.customSkin.clear();
-                g_app->settings.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue :
-                    (coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse :
-                    (coat == CatCoatTheme::Shorthair ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber));
-                g_app->settings.save();
-                updateInputShape(*g_app);
-                refreshDressingRoom(*g_app);
+                applyCoatTheme(*g_app, (CatCoatTheme)(intptr_t)p);
             }), (gpointer)(intptr_t)c);
             gtk_menu_shell_append(GTK_MENU_SHELL(sub), it);
         };
+        addCoat(tr("卡通傻猫", "Cartoon Cat", "Мультяшный кот"), CatCoatTheme::CartoonCat);
+        addCoat(tr("真实傻猫", "Realistic Cat", "Реалистичный кот"), CatCoatTheme::RealisticCat);
         addCoat(tr("经典小黑猫 (原版)", "Classic Black Cat", "Классический чёрный кот"), CatCoatTheme::ClassicBlack);
         addCoat(tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"), CatCoatTheme::Siamese);
         addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"), CatCoatTheme::Shorthair);
@@ -2774,9 +2795,15 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
     }));
 
-    addAction(tr("🌐 软件官网 (kurocat.cc)", "🌐 Website (kurocat.cc)", "🌐 Сайт (kurocat.cc)"), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
-        openUrlInBrowser("https://kurocat.cc");
-    }));
+    GtkWidget* rotationItem = gtk_check_menu_item_new_with_label(
+        tr("每 30 分钟自动换肤", "Rotate Skins Every 30 Minutes", "Менять скин каждые 30 минут"));
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(rotationItem), app.settings.automaticSkinRotation);
+    g_signal_connect(rotationItem, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* item, gpointer) {
+        g_app->settings.automaticSkinRotation = gtk_check_menu_item_get_active(item);
+        g_app->settings.save();
+        scheduleSkinRotation(*g_app);
+    }), nullptr);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), rotationItem);
 
     {
         GtkWidget* lvlItem = gtk_check_menu_item_new_with_label(tr("键盘水平摆放", "Level Keyboard", "Ровная клавиатура"));
@@ -2822,7 +2849,8 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
     } else {
         std::string lbl = std::string(tr("检查更新 (当前 v", "Check for Updates (v", "Проверить обновления (v")) + APP_VERSION + ")";
         addAction(lbl.c_str(), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
-            startAsyncUpdateCheck(true, 0);
+            if (kUseUpstreamUpdates) startAsyncUpdateCheck(true, 0);
+            else openUrlInBrowser(FORK_RELEASE_URL);
         }));
     }
     addSep();
@@ -4032,6 +4060,7 @@ int main(int argc, char** argv) {
 
     app.lastTickTime = nowSeconds();
     startMusicPoller();
+    scheduleSkinRotation(app);
     scheduleFrames(desiredFrameIntervalMs(app));
     if (app.settings.lastSeenChangelogVersion != APP_VERSION) {
         g_timeout_add(1200, +[](gpointer) -> gboolean {
@@ -4039,9 +4068,10 @@ int main(int argc, char** argv) {
             return G_SOURCE_REMOVE;
         }, nullptr);
     }
-    startAsyncUpdateCheck(false, 2500);
+    if (kUseUpstreamUpdates) startAsyncUpdateCheck(false, 2500);
 
     gtk_main();
+    if (app.skinRotationSource) g_source_remove(app.skinRotationSource);
     stopMusicPoller();
     CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
     app.input.stop();

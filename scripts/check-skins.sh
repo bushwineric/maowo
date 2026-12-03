@@ -21,12 +21,18 @@ for name,source in sources:
  if name!='CurrentRenderer':source=source.replace('CatHitZone',name+'CatHitZone')
  (out/(name+'.swift')).write_text(source)
 PY
+TEST_BUNDLE="$CHECK_DIR/SkinChecks.app/Contents"
+mkdir -p "$TEST_BUNDLE/MacOS" "$TEST_BUNDLE/Resources/BuiltInSkins"
+cp "$ROOT"/skins/builtin/*.kurocat "$TEST_BUNDLE/Resources/BuiltInSkins/"
+cp "$ROOT/Resources/Info.plist" "$TEST_BUNDLE/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.bushwineric.maowo.skin-checks" "$TEST_BUNDLE/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable SkinChecks" "$TEST_BUNDLE/Info.plist"
 swiftc -module-cache-path "$CHECK_DIR/cache" \
  "$CHECK_DIR/BaselinePatterns.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" "$ROOT/Sources/CoatPatterns.swift" "$ROOT/Sources/BeagleAtlas.swift" "$ROOT/Sources/EdgePeek.swift" \
  "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/LegacyRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
- "$ROOT/tests/skins/main.swift" -o "$CHECK_DIR/check" \
+ "$ROOT/tests/skins/main.swift" -o "$TEST_BUNDLE/MacOS/SkinChecks" \
  -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices -framework Carbon
-KUROCAT_ROOT="$ROOT" "$CHECK_DIR/check" "${1:-$CHECK_DIR}"
+KUROCAT_ROOT="$ROOT" "$TEST_BUNDLE/MacOS/SkinChecks" "${1:-$CHECK_DIR}"
 
 # Trackpad component: same renderer copy, drawn without the app.
 swiftc -module-cache-path "$CHECK_DIR/cache" \

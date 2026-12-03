@@ -12,7 +12,14 @@
 #include <initializer_list>
 #include <cstdint>
 #include "CatPhysics.hpp"
-#include "../../shared/SkinSpec.hpp"
+#include "../../shared/BundledSkin.hpp"
+
+#ifdef MAOWO_EMBED_SKINS
+extern "C" {
+extern const char maowo_cartoon_start[], maowo_cartoon_end[];
+extern const char maowo_realistic_start[], maowo_realistic_end[];
+}
+#endif
 #include "../../shared/Rig.hpp"
 #include "../../shared/PartTextureWarp.hpp"
 #include "../../shared/GamepadTail.hpp"
@@ -237,6 +244,20 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
         for (SkinSpec& b : v) b.idleLegsTinted = false;
         return v;
     }();
+#ifdef MAOWO_EMBED_SKINS
+    if (coat == CatCoatTheme::CartoonCat) {
+        static const SkinSpec cartoon = parseBundledSkin(
+            maowo_cartoon_start, reinterpret_cast<uintptr_t>(maowo_cartoon_end) - reinterpret_cast<uintptr_t>(maowo_cartoon_start),
+            "builtin:maowo-cartoon", skins.front());
+        return cartoon;
+    }
+    if (coat == CatCoatTheme::RealisticCat) {
+        static const SkinSpec realistic = parseBundledSkin(
+            maowo_realistic_start, reinterpret_cast<uintptr_t>(maowo_realistic_end) - reinterpret_cast<uintptr_t>(maowo_realistic_start),
+            "builtin:maowo-realistic", skins.front());
+        return realistic;
+    }
+#endif
     int i = std::clamp((int)coat, 0, 3);
     return skins[(size_t)i];
 }

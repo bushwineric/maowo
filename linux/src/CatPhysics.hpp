@@ -22,7 +22,9 @@ enum class CatCoatTheme : int {
     ClassicBlack = 0,
     Siamese = 1,
     Shorthair = 2,
-    OrangeWhite = 3
+    OrangeWhite = 3,
+    CartoonCat = 4,
+    RealisticCat = 5
 };
 
 enum class KeyboardTheme : int {
@@ -53,6 +55,7 @@ struct CatSettings {
     int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep (default), 2 = always
     int purrVolume = 55;     // 0..100
     bool skinSwapAnimation = true;
+    bool automaticSkinRotation = false;
     bool levelKeyboard = true;
     int obsCaptureMode = 0; // 0 = off, 1 = OBS transparent window capture, 2 = OBS green screen (#00FF00)
     bool obsHideDesktop = false;
@@ -79,7 +82,7 @@ struct CatSettings {
     // integrated or 国产 GPUs, VMs) and made the whole desktop lag. Default is adaptive 30/20/10fps.
     bool highFrameRate = false;
     float scale = 1.0f;
-    CatCoatTheme coatTheme = CatCoatTheme::ClassicBlack;
+    CatCoatTheme coatTheme = CatCoatTheme::CartoonCat;
     KeyboardTheme keyboardTheme = KeyboardTheme::ClassicMilk;
     EyeColorTheme eyeTheme = EyeColorTheme::NeonChartreuse;
     bool overrideSkinIris = false;
@@ -127,6 +130,7 @@ struct CatSettings {
                 else if (k == "purrMode") purrMode = std::clamp(std::stoi(v), 0, 2);
                 else if (k == "purrVolume") purrVolume = std::clamp(std::stoi(v), 0, 100);
                 else if (k == "skinSwapAnimation") skinSwapAnimation = (std::stoi(v) != 0);
+                else if (k == "automaticSkinRotation") automaticSkinRotation = (std::stoi(v) != 0);
                 else if (k == "levelKeyboard") levelKeyboard = (std::stoi(v) != 0);
                 else if (k == "obsCaptureMode") obsCaptureMode = std::clamp(std::stoi(v), 0, 2);
                 else if (k == "obsHideDesktop") obsHideDesktop = (std::stoi(v) != 0);
@@ -152,7 +156,7 @@ struct CatSettings {
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
                 else if (k == "scale") scale = std::clamp(std::stof(v), 0.45f, 2.50f);
-                else if (k == "coatTheme") coatTheme = (CatCoatTheme)std::clamp(std::stoi(v), 0, 3);
+                else if (k == "coatTheme") coatTheme = (CatCoatTheme)std::clamp(std::stoi(v), 0, (int)CatCoatTheme::RealisticCat);
                 else if (k == "keyboardTheme") keyboardTheme = (KeyboardTheme)std::clamp(std::stoi(v), 0, 2);
                 else if (k == "eyeTheme") eyeTheme = (EyeColorTheme)std::clamp(std::stoi(v), 0, 5);
                 else if (k == "overrideSkinIris") overrideSkinIris = (std::stoi(v) != 0);
@@ -191,6 +195,7 @@ struct CatSettings {
           << "purrMode=" << purrMode << "\n"
           << "purrVolume=" << purrVolume << "\n"
           << "skinSwapAnimation=" << (skinSwapAnimation ? 1 : 0) << "\n"
+          << "automaticSkinRotation=" << (automaticSkinRotation ? 1 : 0) << "\n"
           << "levelKeyboard=" << (levelKeyboard ? 1 : 0) << "\n"
           << "obsCaptureMode=" << obsCaptureMode << "\n"
           << "obsHideDesktop=" << (obsHideDesktop ? 1 : 0) << "\n"

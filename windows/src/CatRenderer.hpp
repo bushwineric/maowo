@@ -16,7 +16,7 @@
 #include "CatPhysics.hpp"
 #include "TabbyCoat.hpp"
 #include "../../shared/CoatPatterns.hpp"
-#include "../../shared/SkinSpec.hpp"
+#include "../../shared/BundledSkin.hpp"
 #include "../../shared/Rig.hpp"
 #include "../../shared/PartTextureWarp.hpp"
 #include "../../shared/GamepadTail.hpp"
@@ -108,6 +108,20 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
         for (SkinSpec& b : v) b.idleLegsTinted = false;
         return v;
     }();
+    if (coat == CatCoatTheme::CartoonCat || coat == CatCoatTheme::RealisticCat) {
+        auto load = [&](const wchar_t* name, const char* id) {
+            HRSRC resource = FindResourceW(nullptr, name, RT_RCDATA);
+            HGLOBAL data = resource ? LoadResource(nullptr, resource) : nullptr;
+            return parseBundledSkin(data ? static_cast<const char*>(LockResource(data)) : nullptr,
+                                    resource ? SizeofResource(nullptr, resource) : 0, id, skins.front());
+        };
+        if (coat == CatCoatTheme::CartoonCat) {
+            static const SkinSpec cartoon = load(L"MAOWO_CARTOON", "builtin:maowo-cartoon");
+            return cartoon;
+        }
+        static const SkinSpec realistic = load(L"MAOWO_REALISTIC", "builtin:maowo-realistic");
+        return realistic;
+    }
     int i = std::clamp((int)coat, 0, static_cast<int>(CatCoatTheme::Tabby));
     return skins[(size_t)i];
 }

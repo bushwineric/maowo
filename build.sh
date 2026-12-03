@@ -15,6 +15,8 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 cp "$ROOT/LICENSE" "$RES_DIR/KuroCat-LICENSE.txt"
+mkdir -p "$RES_DIR/BuiltInSkins"
+cp "$ROOT"/skins/builtin/*.kurocat "$RES_DIR/BuiltInSkins/"
 # Localized Info.plist strings (permission prompt text) for zh-Hans / en / ru.
 for lproj in "$ROOT"/Resources/*.lproj; do
     [ -d "$lproj" ] && cp -R "$lproj" "$RES_DIR/"

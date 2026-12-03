@@ -14,6 +14,8 @@ Builds of 猫窝 use [this fork’s Releases page](https://github.com/bushwineri
 
 ---
 
+**Maowo (猫窝)** is a fork of [chanke17/KuroCat](https://github.com/chanke17/KuroCat). [Download Maowo for macOS (Apple Silicon and Intel)](https://github.com/bushwineric/maowo/releases/latest). The first two skins are Cartoon Cat and Realistic Cat. New installations start with Cartoon Cat, and the right-click menu can alternate between them every 30 minutes. The original KuroCat documentation follows.
+
 <p align="center">
   <img src="assets/readme/hero.svg" width="100%" alt="KuroCat — a tiny native black cat that types, mouses and games right along with you. macOS, Windows, Linux / UOS.">
 </p>

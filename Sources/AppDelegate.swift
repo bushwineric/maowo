@@ -86,10 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Hourly Announcement
     private var minuteTimer: Timer?
+    private var skinRotationTimer: Timer?
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.2"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.3"
     }
 
     // A renamed fork must never install an update intended for the original app.
@@ -187,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startRenderLoop()
         startWindowWatchdog()
         startHourlyAnnouncement()
+        scheduleSkinRotation()
 
         // Show one-time What's New changelog after an update to a new version
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -219,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         renderCadence = .paused
         windowWatchdogTimer?.invalidate()
         minuteTimer?.invalidate()
+        skinRotationTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
@@ -902,13 +905,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coatParent.submenu = coatMenu
         menu.addItem(coatParent)
 
-        let websiteItem = NSMenuItem(
-            title: tr("🌐 软件官网 (kurocat.cc)", "🌐 Website (kurocat.cc)", "🌐 Сайт (kurocat.cc)"),
-            action: #selector(openWebsite),
+        let rotationItem = NSMenuItem(
+            title: tr("每 30 分钟自动换肤", "Rotate Skins Every 30 Minutes", "Менять скин каждые 30 минут"),
+            action: #selector(toggleSkinRotation),
             keyEquivalent: ""
         )
-        websiteItem.target = self
-        menu.addItem(websiteItem)
+        rotationItem.target = self
+        rotationItem.state = settings.automaticSkinRotation ? .on : .off
+        menu.addItem(rotationItem)
 
         let levelKbItem = NSMenuItem(
             title: tr("键盘水平摆放（平行屏幕）", "Level Keyboard (Parallel to Screen)", "Ровная клавиатура (параллельно экрану)"),
@@ -1551,11 +1555,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectCoatTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let coat = CatCoatTheme(rawValue: raw) else { return }
+        applyCoatTheme(coat)
+    }
+
+    @objc private func toggleSkinRotation() {
+        CatSettings.shared.automaticSkinRotation.toggle()
+        scheduleSkinRotation()
+    }
+
+    private func scheduleSkinRotation() {
+        skinRotationTimer?.invalidate()
+        skinRotationTimer = nil
+        guard CatSettings.shared.automaticSkinRotation else { return }
+        let timer = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
+            let settings = CatSettings.shared
+            let isCartoon = settings.customSkin.isEmpty && settings.coatTheme == .cartoonCat
+            self?.applyCoatTheme(isCartoon ? .realisticCat : .cartoonCat)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        skinRotationTimer = timer
+    }
+
+    private func applyCoatTheme(_ coat: CatCoatTheme) {
         CatSettings.shared.overrideSkinIris = false
         CatSettings.shared.customSkin = ""
         CatSettings.shared.coatTheme = coat
         // Auto-pair signature eye color (still freely overridable via 瞳色切换!)
         switch coat {
+        case .cartoonCat, .realisticCat:
+            CatSettings.shared.eyeTheme = .warmAmber
         case .classicBlack:
             CatSettings.shared.eyeTheme = .neonChartreuse
         case .siamese:
@@ -1575,7 +1603,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static let skinWorkshopURLString = "https://chanke17.github.io/KuroCat-Workshop/"
     private static let keyboardPlazaURLString = "https://chanke17.github.io/KuroCat-Workshop/#keyboards"
-    private static let websiteURLString = "https://kurocat.cc"
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
@@ -1593,12 +1620,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSkinWorkshop() {
         if let url = URL(string: Self.skinWorkshopURLString) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func openWebsite() {
-        if let url = URL(string: Self.websiteURLString) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -1623,9 +1644,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func importSkin(from url: URL) {
         do {
             let id = try SkinLibrary.shared.importFile(url)
-            CatSettings.shared.overrideSkinIris = false
-            CatSettings.shared.customSkin = id
-            let skin = SkinLibrary.shared.skin(id: id)
+            let skin: SkinSpec?
+            if let coat = SkinSpec.bundledCoat(forContentID: id) {
+                applyCoatTheme(coat)
+                skin = SkinSpec.builtIn(coat)
+            } else {
+                CatSettings.shared.overrideSkinIris = false
+                CatSettings.shared.customSkin = id
+                skin = SkinLibrary.shared.skin(id: id)
+            }
             let skinName = skin?.name ?? L("新皮肤", "new skin", "новый скин")
             var message = L("已换上「\(skinName)」", "Now wearing “\(skinName)”", "Надет скин «\(skinName)»")
             if let author = skin?.author, !author.isEmpty { message += L("（作者：\(author)）", " (by \(author))", " (автор: \(author))") }
@@ -1962,9 +1989,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("猫窝 v\(currentAppVersion) 更新日志", "What's New in 猫窝 v\(currentAppVersion)", "Что нового в 猫窝 v\(currentAppVersion)")
         let message = L(
-            "• 屏幕贴边扒边：把小猫拖到屏幕四边外沿会自动扒住边缘、只露眼睛和双前爪，鼠标靠近会悄悄探头，拖回即可解锁（设置 → 互动可关闭）。\n\n• 密码框安全输入闭眼：输入密码时小猫自动闭眼，并暂停敲键动画、键帽气泡、按键音效与今日击键统计，保护隐私。\n\n• 系统「正在播放」耳机识别：macOS 改用 Now Playing（支持浏览器与汽水音乐、无权限弹窗），不再被 GarageBand / Logic 空闲音频引擎误触发戴耳机。\n\n• 体验与稳定性修复：隐藏或屏幕休眠时自动停呼噜、优化按键变体与音频引擎重试退避。",
-            "• Edge Peek: Drag the cat past any screen edge to cling with only its eyes and paws peeking out; hover near the edge to peek further and drag back to release (configurable in Settings → Interaction).\n\n• Password-Field Eye Closure: Automatically closes the cat's eyes and pauses typing animations, keycap bubbles, key sounds, and keystroke counters while a password field is focused.\n\n• System Now Playing Headphone Detection: Uses macOS Now Playing (works with browsers & Soda Music, no extra permissions) and stops DAWs like GarageBand/Logic from triggering headphones while idle.\n\n• Reliability & Audio Fixes: Stops purr when hidden or display sleeps, rotates key-sound variants without back-to-back repeats, and adds audio engine retry backoff.",
-            "• Выглядывание из-за края экрана: перетащите кота за любой край экрана, чтобы он цеплялся лапками и выглядывал глазами; при наведении он приподнимается (можно отключить в Настройки → Взаимодействие).\n\n• Закрытие глаз в полях пароля: при вводе пароля кот закрывает глаза и приостанавливает анимацию клавиш, подсказки, звук и подсчёт нажатий.\n\n• Наушники по системному Now Playing: работает с браузерами и Soda Music без лишних разрешений и не срабатывает на простаивающие DAW вроде GarageBand / Logic.\n\n• Исправления: отключение мурлыканья при скрытии и сне экрана, разнообразие вариантов звука клавиш и повторный запуск аудиодвижка с паузой."
+            "• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
+            "• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
+            "• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
         )
         presentNonModalUpdatePrompt(
             title: title,

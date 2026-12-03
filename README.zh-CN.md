@@ -14,6 +14,8 @@ KUROCAT_APP_BUNDLE="$PWD/猫窝.app" ./build.sh
 
 ---
 
+**猫窝**基于 [chanke17/KuroCat](https://github.com/chanke17/KuroCat)。[下载猫窝 macOS 通用安装包](https://github.com/bushwineric/maowo/releases/latest)，支持 Apple Silicon 和 Intel。内置「卡通傻猫」与「真实傻猫」，新装默认卡通款，右键可开启每 30 分钟轮换。下方保留上游 KuroCat 的项目说明。
+
 <p align="center">
   <img src="assets/readme/hero-zh.svg" width="100%" alt="KuroCat：一只陪你打字、玩鼠标、打游戏的原生小黑猫。支持 macOS、Windows、Linux / 统信 UOS。">
 </p>
