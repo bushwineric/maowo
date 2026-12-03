@@ -789,14 +789,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         func tr(_ zh: String, _ eng: String, _ ru: String) -> String { L(zh, eng, ru) }
 
-        // Status header
-        let statusPrefix = engine.status.needsAttention ? "⚠️" : "🟢"
-        let statusText = engine.status.localizedDescription
-        let statusItem = NSMenuItem(title: "\(statusPrefix) \(statusText)", action: engine.status.needsAttention ? #selector(openInputMonitoringSettings) : nil, keyEquivalent: "")
-        statusItem.target = self
-        menu.addItem(statusItem)
+        let inputStatus = engine.status
+        if inputStatus.needsAttention {
+            let warning = NSMenuItem(
+                title: "⚠️ \(inputStatus.localizedDescription)",
+                action: #selector(openInputMonitoringSettings),
+                keyEquivalent: ""
+            )
+            warning.target = self
+            menu.addItem(warning)
+        }
 
-        if engine.status == .needsPermission {
+        if inputStatus == .needsPermission {
             let grantItem = NSMenuItem(title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open Input Monitoring Settings...", "🔑 Открыть настройки «Мониторинга ввода»..."), action: #selector(openInputMonitoringSettings), keyEquivalent: "")
             grantItem.target = self
             menu.addItem(grantItem)
