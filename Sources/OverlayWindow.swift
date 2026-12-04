@@ -49,6 +49,7 @@ private struct RenderedPose {
     let hindFoot: CGPoint
     let hindFootActive: CGFloat
     let yawnAmount: CGFloat
+    let groomTongue: CGFloat
     let earFold: CGFloat
     let earTwitch: CGFloat
     let pupilScale: CGFloat
@@ -150,6 +151,7 @@ private struct RenderedPose {
         hindFoot = physics.hindFoot.point
         hindFootActive = physics.hindFootActive.value
         yawnAmount = physics.yawnAmount
+        groomTongue = physics.companion.pose.tongue
         earFold = physics.earFold.value
         earTwitch = physics.earTwitch.value
         pupilScale = physics.pupilScale.value
@@ -201,6 +203,7 @@ private struct RenderedPose {
                            distance(hindFoot, previous.hindFoot) * max(hindFootActive, previous.hindFootActive),
                            abs(hindFootActive - previous.hindFootActive) * 30,
                            abs(yawnAmount - previous.yawnAmount) * 25,
+                           abs(groomTongue - previous.groomTongue) * 7,
                            abs(earFold - previous.earFold) * 25,
                            abs(earTwitch - previous.earTwitch) * 18,
                            abs(pupilScale - previous.pupilScale) * 20,

@@ -17,6 +17,7 @@
 #include "../../shared/SkinSwap.hpp"
 #include "../../shared/UiLanguage.hpp"
 #include "../../shared/EdgePeek.hpp"
+#include "../../shared/CatCompanion.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -56,6 +57,10 @@ struct CatSettings {
     int purrVolume = 55;     // 0..100
     bool skinSwapAnimation = true;
     bool automaticSkinRotation = false;
+    int skinRotationMinutes = 30;
+    std::string skinRotationIDs = "builtin:maowo-cartoon,builtin:maowo-realistic";
+    bool skinRotationByTime = false;
+    bool focusChime = false;
     bool levelKeyboard = true;
     int obsCaptureMode = 0; // 0 = off, 1 = OBS transparent window capture, 2 = OBS green screen (#00FF00)
     bool obsHideDesktop = false;
@@ -131,6 +136,10 @@ struct CatSettings {
                 else if (k == "purrVolume") purrVolume = std::clamp(std::stoi(v), 0, 100);
                 else if (k == "skinSwapAnimation") skinSwapAnimation = (std::stoi(v) != 0);
                 else if (k == "automaticSkinRotation") automaticSkinRotation = (std::stoi(v) != 0);
+                else if (k == "skinRotationMinutes") skinRotationMinutes = maowo::normalizedRotationInterval(std::stoi(v));
+                else if (k == "skinRotationIDs") skinRotationIDs = v;
+                else if (k == "skinRotationByTime") skinRotationByTime = (std::stoi(v) != 0);
+                else if (k == "focusChime") focusChime = (std::stoi(v) != 0);
                 else if (k == "levelKeyboard") levelKeyboard = (std::stoi(v) != 0);
                 else if (k == "obsCaptureMode") obsCaptureMode = std::clamp(std::stoi(v), 0, 2);
                 else if (k == "obsHideDesktop") obsHideDesktop = (std::stoi(v) != 0);
@@ -196,6 +205,10 @@ struct CatSettings {
           << "purrVolume=" << purrVolume << "\n"
           << "skinSwapAnimation=" << (skinSwapAnimation ? 1 : 0) << "\n"
           << "automaticSkinRotation=" << (automaticSkinRotation ? 1 : 0) << "\n"
+          << "skinRotationMinutes=" << skinRotationMinutes << "\n"
+          << "skinRotationIDs=" << skinRotationIDs << "\n"
+          << "skinRotationByTime=" << (skinRotationByTime ? 1 : 0) << "\n"
+          << "focusChime=" << (focusChime ? 1 : 0) << "\n"
           << "levelKeyboard=" << (levelKeyboard ? 1 : 0) << "\n"
           << "obsCaptureMode=" << obsCaptureMode << "\n"
           << "obsHideDesktop=" << (obsHideDesktop ? 1 : 0) << "\n"
@@ -444,13 +457,31 @@ public:
     float petBodyIntensity = 0.0f;
     int totalPetSessions = 0;
     float sleepiness = 0.0f;
+    bool quietFocus = false;
+    maowo::Style companionStyle = maowo::Style::Original;
+    maowo::Companion companion;
+
+    void setQuietFocus(bool quiet) {
+        if (quiet && !quietFocus) {
+            floatingKeycaps.clear();
+            keyGlow.clear();
+            sparkles.clear();
+        }
+        if (!quiet && quietFocus) {
+            sleepiness = 0;
+            lieIntensity.target = 0;
+            yawnAmount = 0;
+            isYawning_ = false;
+        }
+        quietFocus = quiet;
+    }
     bool isMusicPlaying = false;
     kuropad::Pose gamepad;
     double lastGamepadActivity = 0;
     bool hadGamepad = false;
     bool gamepadConnected() const { return gamepad.layout > 0; }
     bool holdsGamepad() const {
-        return !edgePeekHold && gamepadConnected() && scruffDrag.value <= 0.005f &&
+        return !quietFocus && !edgePeekHold && gamepadConnected() && scruffDrag.value <= 0.005f &&
                lieIntensity.value <= 0.22f && sleepiness < 0.45f && dizzyIntensity.value <= 0.10f;
     }
     float musicIntensity = 0.0f;
@@ -498,7 +529,7 @@ public:
         if (passwordFieldFocused) return 1.0f;
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = std::max(sleepiness * 0.92f, yawnAmount * 0.96f);
-        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, sleepClose)));
+        return std::min(1.0f, std::max({blinkProgress_, petClose, sleepClose, companion.pose.eyelids}));
     }
 
     bool isHappyClosedEyes() const { return passwordFieldFocused || petHeadIntensity > 0.45f; }
@@ -680,6 +711,7 @@ public:
     }
 
     void updateTailHover(const Pt* cp) {
+        if (quietFocus) return;
         if (!cp || tailTyping.value >= 0.25f) return;
         float seatX = SeatAnchor.x + bodyShiftX.value;
         float seatY = SeatAnchor.y;
@@ -735,6 +767,7 @@ public:
     }
 
     void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings) {
+        if (quietFocus) return;
         if (!settings.petInteraction) return;
         double now = nowSeconds();
         lastPetTime_ = now;
@@ -778,9 +811,9 @@ public:
 
         double now = nowSeconds();
         static const std::unordered_set<PhysicalKey> noKeys;
-        const auto& activeKeys = passwordFieldFocused ? noKeys : engine.activeKeys;
+        const auto& activeKeys = (passwordFieldFocused || quietFocus) ? noKeys : engine.activeKeys;
         static const std::vector<PhysicalKey> noOrderedKeys;
-        const auto& orderedKeys = (passwordFieldFocused || edgePeekHold) ? noOrderedKeys : engine.pressedOrder;
+        const auto& orderedKeys = (passwordFieldFocused || quietFocus || edgePeekHold) ? noOrderedKeys : engine.pressedOrder;
 
         if (now - lastPetTime_ > 0.28) {
             petHeadIntensity = std::max(0.0f, petHeadIntensity - dt * 1.4f);
@@ -806,7 +839,7 @@ public:
         }
         hadGamepad = gamepadConnected();
         double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
-        double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
+        double idleSec = !quietFocus && !settings.alwaysHunt && lastAny > 0.0 && !companion.moving() && !companion.stretchingPending() ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
             hasYawnedThisIdle_ = true;
@@ -836,21 +869,22 @@ public:
         if (activeKeys.empty() && idleSec > 45.0) {
             float targetSleep = std::min(1.0f, (float)((idleSec - 45.0) / 35.0));
             sleepiness += (targetSleep - sleepiness) * dt * 1.5f;
-            if (sleepiness > 0.8f) {
+            if (sleepiness > 0.8f && !quietFocus) {
                 sleepZCooldown_ -= dt;
                 if (sleepZCooldown_ <= 0.0f) {
                     sleepZCooldown_ = 2.6f;
                     sparkles.push_back({ { SeatAnchor.x + 42.0f, 100.0f }, { 12.0f, -18.0f }, 0.0f, 1.1f, true });
                 }
             }
-        } else {
+        } else if (!quietFocus) {
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
+        if (quietFocus) sleepiness += (0.95f - sleepiness) * std::min(1.0f, dt * 2.5f);
 
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
-        float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
-        if (edgePeekHold) {
+        float mouseSpeed = quietFocus ? 0 : std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
+        if (quietFocus || edgePeekHold) {
             huntIntensity.target = 0.0f;
             fastMouseDuration_ = 0.0f;
             dizzyTimer_ = 0.0f;
@@ -962,7 +996,7 @@ public:
         // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
         float kpmVal = (float)engine.currentKPM();
-        if (edgePeekHold || !settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
+        if (quietFocus || edgePeekHold || !settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
             fastTypeAccum_ = 0.0f;
             angerBurstTimer_ = 0.0f;
             angerCooldown_ = std::max(0.0f, angerCooldown_ - dt);
@@ -992,8 +1026,18 @@ public:
         float anger = std::clamp(angerIntensity.value, 0.0f, 1.0f);
 
         constexpr double tapHoldWindow = 0.14;
-        bool mouseRecent = (now - engine.lastMouseMoveTime < 2.2) || engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
-        bool mouseActivelyUsed = (now - engine.lastMouseMoveTime < 0.75) || engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
+        const bool mouseHeld = engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
+        bool mouseRecent = !quietFocus && ((now - engine.lastMouseMoveTime < 2.2) || mouseHeld);
+        bool mouseActivelyUsed = !quietFocus && ((now - engine.lastMouseMoveTime < 0.75) || mouseHeld);
+        const float realisticMotion = companionStyle == maowo::Style::Realistic ? 0.64f : 1.0f;
+        companion.step(dt, companionStyle,
+                       !quietFocus && !passwordFieldFocused && !edgePeekHold && !isScruffDragging_
+                           && scruff < 0.08f && dizzy < 0.12f && hunt < 0.25f && !holdsGamepad() && lie < 0.35f,
+                       sleepiness < 0.25f && activeKeys.empty() && !mouseHeld && mouseSpeed < 145
+                           && now - engine.lastKeyActivityTime > 0.65 && now - engine.lastMouseClickTime > 0.65
+                           && now - lastPetTime_ > 0.65,
+                       engine.lastKeyActivityTime, [] { return randRange(0.0f, 1.0f); });
+        const auto& gesture = companion.pose;
 
         std::vector<PhysicalKey> leftCands, rightCands;
         for (PhysicalKey k : orderedKeys) {
@@ -1249,8 +1293,12 @@ public:
                 rightPaw.setTarget(KeyboardLayout::canvasPointForKey(rightKey));
                 rightPawTyping = true;
             } else {
-                rightPaw.setTarget(RightPawRest);
+                rightPaw.setTarget({RightPawRest.x - gesture.pawLift * 16 + gesture.stretch * 10,
+                                    RightPawRest.y - gesture.pawLift * 88 + gesture.stretch * 13});
                 rightPawTyping = false;
+            }
+            if (!leftPawTyping && !leftPawOnMouse && gesture.stretch > 0) {
+                leftPaw.setTarget({LeftPawRest.x - gesture.stretch * 10, LeftPawRest.y + gesture.stretch * 13});
             }
 
             if (footKey != PhysicalKey::None) {
@@ -1269,7 +1317,7 @@ public:
         tailTyping.step(dt, 180.0f, 24.0f);
         // Marquee chase across the keyboard deck: a steady sweep that speeds up while
         // several keys are held, so a chord visibly "fan out" the light.
-        if (settings.showsKeyboardMarquee()) {
+        if (!quietFocus && settings.showsKeyboardMarquee()) {
             marqueeBoost.target = std::clamp(((float)activeKeys.size() - 2.0f) / 5.0f, 0.0f, 1.0f);
             marqueeBoost.step(dt, 90.0f, 20.0f);
             marqueePhase = std::fmod(marqueePhase + dt * (0.42f + 0.40f * marqueeBoost.value), 1.0f);
@@ -1313,18 +1361,18 @@ public:
             targetShiftX = (avgX - 184.0f) * 0.14f;
             targetBodyTilt = (avgX - 184.0f) * 0.0011f;
         }
-        bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f);
-        bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f) + scruffSwing.value * scruff;
-        bodySquash.target = 1.0f - hunt * 0.11f + scruff * 0.16f;
+        bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f) * realisticMotion;
+        bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f) * realisticMotion + scruffSwing.value * scruff;
+        bodySquash.target = 1.0f - hunt * 0.11f + scruff * 0.16f + gesture.squash;
         // Parked, the head has to stay exactly where the window was snapped to: any offset here
         // moves the sampled head and the window follows it (a slow creep while sleepy, a shiver
         // while typing).
         headOffsetY.target = edgePeekHold ? 0.0f
             : (((leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f * (1.0f - classicSleepBlend) + hunt * 10.5f))
-                - scruff * 10.0f);
+                - scruff * 10.0f + gesture.headOffset);
         earFold.target = std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
             + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
-        earTwitch.target = 0.0f;
+        earTwitch.target = gesture.ears;
 
         bodyShiftX.step(dt, 140.0f, 18.0f);
         bodyTilt.step(dt, 140.0f, 18.0f);
@@ -1354,6 +1402,8 @@ public:
         float rawWorldDy = engine.lastCursorPos.y - headScreenY;
         float localWorldDx = 0.0f, localWorldDy = 0.0f;
         edgepeek::mapLook(rawWorldDx, rawWorldDy, settings.rotationDeg, edgePeekHang.value, flipSign, localWorldDx, localWorldDy);
+        companion.pointerNearFace = std::abs(localWorldDx) < 38 * winScale
+            && localWorldDy > -14 * winScale && localWorldDy < 48 * winScale;
         float curDx = localWorldDx / 290.0f;
         float curDy = localWorldDy / 260.0f;
         float curMag = std::hypot(curDx, curDy);
@@ -1379,7 +1429,7 @@ public:
             musicPhase += dt * 5.86f;
             if (musicPhase > 6283.18f) musicPhase -= 6283.18f;
         }
-        float musicRhythm = musicIntensity * (1.0f - std::min(1.0f, sleepiness * 1.1f)) *
+        float musicRhythm = (quietFocus ? 0.0f : musicIntensity) * (1.0f - std::min(1.0f, sleepiness * 1.1f)) *
                             (1.0f - std::min(1.0f, scruffDrag.value * 1.2f)) *
                             (1.0f - std::min(1.0f, dizzyIntensity.value * 1.4f)) *
                             (1.0f - std::min(1.0f, angerIntensity.value * 0.8f));
@@ -1398,6 +1448,15 @@ public:
             headYaw.target = std::clamp(lookX, -1.0f, 1.0f);
             headPitch.target = std::clamp(lookY + musicNod, -1.0f, 1.0f);
         }
+        if (quietFocus) {
+            lookX = 0;
+            lookY = 0.18f;
+            headYaw.target = 0;
+            headPitch.target = 0.30f;
+        } else if (!edgePeekHold && !holdsGamepad() && scruff < 0.08f && dizzy < 0.12f) {
+            headYaw.target *= realisticMotion;
+            headPitch.target = std::clamp(headPitch.target * realisticMotion + gesture.pitch, -1.0f, 1.0f);
+        }
         float headStiff = 88.0f + hunt * 75.0f;
         float headDamp  = 14.5f + hunt * 4.5f;
         headYaw.step(dt, headStiff, headDamp);
@@ -1406,6 +1465,7 @@ public:
         if (now - lastPetTime_ > 0.28) {
             headTilt.target = bodyTilt.target * 0.45f + headYaw.value * (0.11f + hunt * 0.05f) - headYaw.value * headPitch.value * 0.04f + lie * 0.12f * (1.0f - 0.5f * classicSleepBlend) + musicSway;
         }
+        if (quietFocus) headTilt.target = 0;
         headTilt.step(dt, 130.0f, 16.0f);
 
         eyeGaze.setTarget({ lookX * 0.88f, lookY * 0.85f });
@@ -1417,7 +1477,7 @@ public:
 
         if (isBlinking_) {
             blinkTimer_ += dt;
-            constexpr float blinkDur = 0.14f;
+            const float blinkDur = companionStyle == maowo::Style::Realistic ? 0.24f : 0.14f;
             if (blinkTimer_ >= blinkDur) {
                 isBlinking_ = false;
                 blinkProgress_ = 0.0f;
@@ -1433,7 +1493,7 @@ public:
         float kpmBoost = std::min(2.4f, (float)engine.currentKPM() / 160.0f);
         float petBoost = std::max(petHeadIntensity, petBodyIntensity) * 1.4f;
         float agilityBoost = std::clamp(tailAgility.value, 0.0f, 1.0f) * 3.2f;
-        tailPhase += dt * (1.85f + kpmBoost + petBoost + hunt * 2.8f + anger * 3.5f + agilityBoost - sleepiness * 1.1f);
+        tailPhase += dt * (quietFocus ? 0.32f : 1.85f + kpmBoost + petBoost + hunt * 2.8f + anger * 3.5f + agilityBoost - sleepiness * 1.1f);
 
         std::unordered_set<PhysicalKey> visualActive;
         for (PhysicalKey k : activeKeys) visualActive.insert(visualKeyOf(k));

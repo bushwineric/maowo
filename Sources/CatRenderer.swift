@@ -4731,6 +4731,13 @@ enum CatRenderer {
         }
 
         // 2. 3D-Projected Whiskers (outer-side whiskers poke out past silhouette when turning!)
+
+        let lick = physics.companion.pose.tongue
+        if lick > 0.01 {
+            let mouth = projectHead3D(x: 2.0, y: 15.0, z: 29.6, yawRad: yawRad, pitchRad: pitchRad).pt
+            ctx.setFillColor(NSColor(srgbRed: 0.76, green: 0.40, blue: 0.48, alpha: lick * 0.9).cgColor)
+            ctx.fillEllipse(in: CGRect(x: mouth.x - 2.0, y: mouth.y, width: 4.2, height: 2.5 + 4.8 * lick))
+        }
         drawWhiskers3D(in: ctx, yawRad: yawRad, pitchRad: pitchRad, physics: physics, skin: skin)
 
         // 3. Expressive emotion badges: Anger vein (💢) & Dizzy orbiting stars (✦) & Scruff pinch!

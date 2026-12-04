@@ -85,6 +85,33 @@ for (coat, filename) in [(CatCoatTheme.cartoonCat, "cartoon-cat"), (.realisticCa
 }
 print("PASS: the two bundled coats are first, render like the imported originals, and begin on Cartoon Cat")
 
+var realisticCompanion = CatCompanion()
+realisticCompanion.pointerNearFace = true
+realisticCompanion.step(dt: 0.04, style: .realistic, poseAllowed: true, idling: false, keyTime: 0)
+precondition(!realisticCompanion.isMoving)
+realisticCompanion.step(dt: 0.04, style: .realistic, poseAllowed: true, idling: true, keyTime: 0)
+precondition(realisticCompanion.pose.headOffset > 0, "Sniffing should start when the nearby pointer settles")
+realisticCompanion.step(dt: 0.04, style: .realistic, poseAllowed: false, idling: false, keyTime: 0)
+precondition(!realisticCompanion.isMoving, "Drag/password/focus should interrupt a gesture")
+
+var cartoonCompanion = CatCompanion()
+for _ in 0..<170 {
+    cartoonCompanion.step(dt: 0.04, style: .cartoon, poseAllowed: true, idling: true, keyTime: 0) { 0.99 }
+}
+precondition(cartoonCompanion.pose.pawLift > 0.8, "Idle grooming should raise the paw")
+
+var restingCompanion = CatCompanion()
+restingCompanion.requestStretch()
+restingCompanion.step(dt: 0.04, style: .original, poseAllowed: false, idling: false, keyTime: 0)
+precondition(restingCompanion.pose.stretch == 0)
+restingCompanion.step(dt: 0.04, style: .original, poseAllowed: true, idling: false, keyTime: 0)
+precondition(restingCompanion.pose.stretch > 0, "Focus stretch should wait for a safe pose")
+for _ in 0..<50 {
+    restingCompanion.step(dt: 0.04, style: .original, poseAllowed: true, idling: false, keyTime: 0)
+}
+precondition(!restingCompanion.isMoving)
+print("PASS: idle grooming, settled-pointer sniffing, interruption and deferred focus stretch")
+
 // Password-focus coverage uses the normal seated renderer.
 func irisPixels(_ data: [UInt8]) -> Int {
     var count = 0

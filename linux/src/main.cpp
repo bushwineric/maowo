@@ -43,7 +43,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.3"
+#define KUROCAT_VERSION_STR "1.7.4"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -89,6 +89,8 @@ struct LinuxApp {
     bool gamepadDeferred = false;
     SkinLibrary skins;
     guint skinRotationSource = 0;
+    std::string lastScheduledSkin;
+    maowo::FocusSession focus;
     KeyboardSkinLibrary kbLibrary;
     GtkWidget* dressingRoom = nullptr;   // 「换装间」 import window (nullptr when closed)
     GtkWidget* dressingStatus = nullptr;
@@ -1254,22 +1256,6 @@ static void applyCoatTheme(LinuxApp& app, CatCoatTheme coat) {
     refreshSettingsWindow(app);
 }
 
-static void scheduleSkinRotation(LinuxApp& app) {
-    if (app.skinRotationSource) {
-        g_source_remove(app.skinRotationSource);
-        app.skinRotationSource = 0;
-    }
-    if (app.settings.automaticSkinRotation) {
-        app.skinRotationSource = g_timeout_add_seconds(30 * 60, +[](gpointer data) -> gboolean {
-            auto& activeApp = *static_cast<LinuxApp*>(data);
-            const bool isCartoon = activeApp.settings.customSkin.empty() &&
-                                   activeApp.settings.coatTheme == CatCoatTheme::CartoonCat;
-            applyCoatTheme(activeApp, isCartoon ? CatCoatTheme::RealisticCat : CatCoatTheme::CartoonCat);
-            return G_SOURCE_CONTINUE;
-        }, &app);
-    }
-}
-
 static void selectCustomSkin(LinuxApp& app, const std::string& id) {
     app.settings.overrideSkinIris = false;
     app.settings.customSkin = id;
@@ -1277,6 +1263,54 @@ static void selectCustomSkin(LinuxApp& app, const std::string& id) {
     updateInputShape(app);
     if (app.window) gtk_widget_queue_draw(app.drawArea);
     refreshDressingRoom(app);
+}
+
+static void selectRotationTarget(LinuxApp& app, const std::string& id) {
+    if (id.empty() || activeSkin(app).id == id) return;
+    for (const auto coat : kCoatDisplayOrder) {
+        if (id == builtInSkin(coat).id) {
+            applyCoatTheme(app, coat);
+            return;
+        }
+    }
+    if (app.skins.find(id)) {
+        selectCustomSkin(app, id);
+        refreshSettingsWindow(app);
+    }
+}
+
+static void advanceSkinRotation(LinuxApp& app) {
+    if (!app.settings.automaticSkinRotation || app.focus.active()) return;
+    if (app.settings.skinRotationByTime) {
+        const auto wallTime = std::time(nullptr);
+        std::tm local{};
+        if (!localtime_r(&wallTime, &local)) return;
+        const std::string id = local.tm_hour >= 7 && local.tm_hour < 19 ? "builtin:maowo-cartoon" : "builtin:maowo-realistic";
+        if (id != app.lastScheduledSkin) {
+            app.lastScheduledSkin = id;
+            selectRotationTarget(app, id);
+        }
+        return;
+    }
+    std::vector<std::string> available;
+    for (const auto coat : kCoatDisplayOrder) available.push_back(builtInSkin(coat).id);
+    for (const auto& skin : app.skins.skins) available.push_back(skin.id);
+    selectRotationTarget(app, maowo::nextRotation(available, app.settings.skinRotationIDs, activeSkin(app).id));
+}
+
+static void scheduleSkinRotation(LinuxApp& app) {
+    if (app.skinRotationSource) {
+        g_source_remove(app.skinRotationSource);
+        app.skinRotationSource = 0;
+    }
+    app.lastScheduledSkin.clear();
+    if (!app.settings.automaticSkinRotation) return;
+    const auto seconds = app.settings.skinRotationByTime ? 15 : app.settings.skinRotationMinutes * 60;
+    app.skinRotationSource = g_timeout_add_seconds(seconds, +[](gpointer data) -> gboolean {
+        advanceSkinRotation(*static_cast<LinuxApp*>(data));
+        return G_SOURCE_CONTINUE;
+    }, &app);
+    if (app.settings.skinRotationByTime) advanceSkinRotation(app);
 }
 
 static void selectCustomKeyboard(LinuxApp& app, const std::string& id) {
@@ -2673,9 +2707,9 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
-        "• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
-        "• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
-        "• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
+        "• 卡通傻猫保留俏皮动作，真实傻猫会慢眨眼、靠近时做出闻一闻的动作。两款猫会在空闲时抖耳朵或舔爪。\n\n• 换肤安排支持自选皮肤、时间间隔和昼夜模式。\n\n• 右键菜单可启动专注计时。小猫会安静趴下，结束时伸懒腰提醒休息。",
+        "• Cartoon Cat stays playful. Realistic Cat moves more gently, blinks slowly and sniffs nearby. Both cats occasionally twitch their ears or groom.\n\n• Choose your rotation skins, intervals or a day/night schedule.\n\n• Start a focus timer from the context menu. The cat rests quietly and stretches when it is time for a break.",
+        "• Мультяшный кот остаётся игривым, реалистичный двигается мягче, медленно моргает и принюхивается. Оба кота иногда шевелят ушами и умываются.\n\n• Можно выбрать скины, интервал или дневной и ночной режим.\n\n• Таймер фокуса запускается из контекстного меню. Кот отдыхает и потягивается, когда пора сделать перерыв."
     );
     GtkWidget* dlg = gtk_message_dialog_new(
         nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
@@ -2795,15 +2829,103 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         openUrlInBrowser("https://chanke17.github.io/KuroCat-Workshop/");
     }));
 
-    GtkWidget* rotationItem = gtk_check_menu_item_new_with_label(
-        tr("每 30 分钟自动换肤", "Rotate Skins Every 30 Minutes", "Менять скин каждые 30 минут"));
-    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(rotationItem), app.settings.automaticSkinRotation);
-    g_signal_connect(rotationItem, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* item, gpointer) {
-        g_app->settings.automaticSkinRotation = gtk_check_menu_item_get_active(item);
-        g_app->settings.save();
-        scheduleSkinRotation(*g_app);
-    }), nullptr);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), rotationItem);
+    {
+        const auto minutes = std::to_string(app.settings.skinRotationMinutes);
+        const auto intervalTitle = TS("每 " + minutes + " 分钟自动换肤", "Rotate Skins Every " + minutes + " Minutes", "Менять скин каждые " + minutes + " мин");
+        auto* item = gtk_check_menu_item_new_with_label(intervalTitle.c_str());
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), app.settings.automaticSkinRotation && !app.settings.skinRotationByTime);
+        g_signal_connect(item, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* checked, gpointer) {
+            g_app->settings.automaticSkinRotation = gtk_check_menu_item_get_active(checked);
+            g_app->settings.skinRotationByTime = false;
+            g_app->settings.save();
+            scheduleSkinRotation(*g_app);
+        }), nullptr);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+
+        auto* options = gtk_menu_new();
+        for (const int interval : maowo::rotationIntervals) {
+            auto* choice = gtk_check_menu_item_new_with_label((std::to_string(interval) + tr(" 分钟", " minutes", " мин")).c_str());
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(choice), interval == app.settings.skinRotationMinutes);
+            g_signal_connect(choice, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+                g_app->settings.skinRotationMinutes = GPOINTER_TO_INT(data);
+                g_app->settings.skinRotationByTime = false;
+                g_app->settings.save();
+                scheduleSkinRotation(*g_app);
+            }), GINT_TO_POINTER(interval));
+            gtk_menu_shell_append(GTK_MENU_SHELL(options), choice);
+        }
+        gtk_menu_shell_append(GTK_MENU_SHELL(options), gtk_separator_menu_item_new());
+        auto* daily = gtk_check_menu_item_new_with_label(tr("白天卡通，晚上写实（07:00 / 19:00）",
+            "Cartoon by Day, Realistic at Night (07:00 / 19:00)", "Мультяшный днём, реалистичный ночью (07:00 / 19:00)"));
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(daily), app.settings.automaticSkinRotation && app.settings.skinRotationByTime);
+        g_signal_connect(daily, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* checked, gpointer) {
+            const bool active = gtk_check_menu_item_get_active(checked);
+            g_app->settings.automaticSkinRotation = active;
+            g_app->settings.skinRotationByTime = active;
+            g_app->settings.save();
+            scheduleSkinRotation(*g_app);
+        }), nullptr);
+        gtk_menu_shell_append(GTK_MENU_SHELL(options), daily);
+
+        auto* included = gtk_menu_new();
+        auto addSkin = [&](const SkinSpec& skin) {
+            auto* entry = gtk_check_menu_item_new_with_label(localizedSkinName(skin).c_str());
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(entry), maowo::listed(app.settings.skinRotationIDs, skin.id));
+            g_object_set_data_full(G_OBJECT(entry), "rotation-skin-id", g_strdup(skin.id.c_str()), g_free);
+            g_signal_connect(entry, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* checked, gpointer) {
+                const auto* id = static_cast<const char*>(g_object_get_data(G_OBJECT(checked), "rotation-skin-id"));
+                g_app->settings.skinRotationIDs = maowo::toggleListed(g_app->settings.skinRotationIDs, id);
+                g_app->settings.save();
+            }), nullptr);
+            gtk_menu_shell_append(GTK_MENU_SHELL(included), entry);
+        };
+        for (const auto coat : kCoatDisplayOrder) addSkin(builtInSkin(coat));
+        for (const auto& skin : app.skins.skins) addSkin(skin);
+        auto* selected = gtk_menu_item_new_with_label(tr("参与轮换的皮肤", "Skins in Rotation", "Скины для смены"));
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(selected), included);
+        gtk_menu_shell_append(GTK_MENU_SHELL(options), selected);
+        auto* parent = gtk_menu_item_new_with_label(tr("换肤安排", "Skin Rotation Options", "Настройки смены скина"));
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(parent), options);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
+    }
+
+    {
+        auto* options = gtk_menu_new();
+        std::string title;
+        if (app.focus.active()) {
+            const int sec = app.focus.remaining(std::time(nullptr));
+            const auto left = std::to_string(sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + std::to_string(sec % 60);
+            title = TS("专注中 · " + left, "Focusing · " + left, "Фокус · " + left);
+            auto* stop = gtk_menu_item_new_with_label(tr("结束专注", "End Focus", "Завершить фокус"));
+            g_signal_connect(stop, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+                g_app->focus.stop();
+                g_app->physics.setQuietFocus(false);
+            }), nullptr);
+            gtk_menu_shell_append(GTK_MENU_SHELL(options), stop);
+        } else {
+            title = tr("专注计时", "Focus Timer", "Таймер фокуса");
+            for (const int duration : {15, 25, 50}) {
+                auto* start = gtk_menu_item_new_with_label((std::to_string(duration) + tr(" 分钟", " minutes", " мин")).c_str());
+                g_signal_connect(start, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+                    g_app->focus.start(std::time(nullptr), GPOINTER_TO_INT(data));
+                    g_app->physics.setQuietFocus(true);
+                    g_app->keySound.silencePurr();
+                }), GINT_TO_POINTER(duration));
+                gtk_menu_shell_append(GTK_MENU_SHELL(options), start);
+            }
+        }
+        gtk_menu_shell_append(GTK_MENU_SHELL(options), gtk_separator_menu_item_new());
+        auto* sound = gtk_check_menu_item_new_with_label(tr("结束提示音", "Play Completion Sound", "Звук завершения"));
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(sound), app.settings.focusChime);
+        g_signal_connect(sound, "toggled", G_CALLBACK(+[](GtkCheckMenuItem* checked, gpointer) {
+            g_app->settings.focusChime = gtk_check_menu_item_get_active(checked);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_menu_shell_append(GTK_MENU_SHELL(options), sound);
+        auto* parent = gtk_menu_item_new_with_label(title.c_str());
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(parent), options);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
+    }
 
     {
         GtkWidget* lvlItem = gtk_check_menu_item_new_with_label(tr("键盘水平摆放", "Level Keyboard", "Ровная клавиатура"));
@@ -3319,7 +3441,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app) {
         || app.physics.dizzyIntensity.value > 0.02f
         || app.physics.angerIntensity.value > 0.02f
         || app.physics.petHeadIntensity > 0.02f || app.physics.petBodyIntensity > 0.02f
-        || app.physics.isSkinSwapping();
+        || app.physics.isSkinSwapping() || app.physics.companion.moving();
     if (busy) return 33;
     // Headphone nod/sway is continuous motion: keep it at 30fps instead of the 20fps idle rate (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 33;
@@ -3564,8 +3686,34 @@ static void updateGamepad(LinuxApp& app,double now,float dt,bool supportsGamepad
     app.physics.gamepad.update(device.input,supportsGamepad ? layout : 0,std::clamp(dt,0.0f,0.15f));
 }
 
+static void showFocusReminder(LinuxApp& app) {
+    auto* toast = gtk_window_new(GTK_WINDOW_POPUP);
+    auto* label = gtk_label_new(T("专注结束 · 休息一下", "Focus complete · take a break", "Фокус завершён · пора отдохнуть"));
+    gtk_container_set_border_width(GTK_CONTAINER(toast), 14);
+    gtk_window_set_accept_focus(GTK_WINDOW(toast), FALSE);
+    gtk_window_set_keep_above(GTK_WINDOW(toast), TRUE);
+    gtk_container_add(GTK_CONTAINER(toast), label);
+    int x = 0, y = 0;
+    gtk_window_get_position(GTK_WINDOW(app.window), &x, &y);
+    gtk_window_move(GTK_WINDOW(toast), x, std::max(0, y - 45));
+    gtk_widget_show_all(toast);
+    g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 6, +[](gpointer data) -> gboolean {
+        gtk_widget_destroy(GTK_WIDGET(data));
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(toast), g_object_unref);
+    if (app.settings.focusChime) {
+        if (auto* display = gtk_widget_get_display(toast)) gdk_display_beep(display);
+    }
+}
+
 static gboolean onFrameTick(gpointer) {
     if (!g_app) return G_SOURCE_REMOVE;
+    if (g_app->focus.shouldFinish(std::time(nullptr))) {
+        g_app->focus.stop();
+        g_app->physics.setQuietFocus(false);
+        g_app->physics.companion.requestStretch();
+        showFocusReminder(*g_app);
+    }
     if (!g_app->isVisible) {
         g_app->keySound.silencePurr();
         guint want = desiredFrameIntervalMs(*g_app);
@@ -3718,13 +3866,15 @@ static gboolean onFrameTick(gpointer) {
     const SkinSpec& curSkin = activeSkin(*g_app);
     bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
     g_app->physics.setPasswordFieldFocused(g_app->passwordFocus.isPassword());
+    g_app->physics.companionStyle = maowo::styleForSkin(curSkin.id);
     const bool wasHoldingGamepad = g_app->physics.holdsGamepad();
     updateGamepad(*g_app,now,dt,curSkin.supportsGamepad());
     for (int i = 0; i < substeps; ++i) {
         g_app->physics.step(dt / (float)substeps, (float)winX, (float)winY, (float)winW,
                             g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn);
     }
-    g_app->keySound.updatePurrMood(std::max(g_app->physics.petHeadIntensity, g_app->physics.petBodyIntensity),
+    if (g_app->focus.active()) g_app->keySound.silencePurr();
+    else g_app->keySound.updatePurrMood(std::max(g_app->physics.petHeadIntensity, g_app->physics.petBodyIntensity),
                                    g_app->physics.sleepiness,
                                    g_app->physics.lieIntensity.value,
                                    g_app->physics.angerIntensity.value,
@@ -3786,7 +3936,7 @@ static gboolean onFrameTick(gpointer) {
     auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.001f; };
 
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
-        || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
+        || ph.companion.moving() || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
         || want < 50
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3974,15 +4124,16 @@ int main(int argc, char** argv) {
             CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
+        if (app.focus.active()) return;
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
         app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {
-        if (!app.passwordFocus.suppressKeyVisuals()) app.keySound.keyUp(isWideKeySound(k));
+        if (!app.focus.active() && !app.passwordFocus.suppressKeyVisuals()) app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down) dismissEditBoxOnOutsideClick(app);
-        app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle);
+        if (!app.focus.active()) app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle);
     };
     app.passwordFocus.start();
     app.input.start();

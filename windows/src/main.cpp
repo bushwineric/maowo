@@ -92,7 +92,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.3";
+constexpr const wchar_t* APP_VERSION = L"1.7.4";
 constexpr const wchar_t* FORK_RELEASE_URL = L"https://github.com/bushwineric/maowo/releases";
 constexpr bool kUseUpstreamUpdates = false;
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
@@ -172,6 +172,16 @@ enum MenuCmd : UINT {
     CMD_IMPORT_SKIN,
     CMD_OPEN_WORKSHOP,
     CMD_TOGGLE_SKIN_ROTATION,
+    CMD_ROTATION_DAY_NIGHT,
+    CMD_ROTATION_INTERVAL_15,
+    CMD_ROTATION_INTERVAL_30,
+    CMD_ROTATION_INTERVAL_60,
+    CMD_ROTATION_INTERVAL_120,
+    CMD_FOCUS_15,
+    CMD_FOCUS_25,
+    CMD_FOCUS_50,
+    CMD_END_FOCUS,
+    CMD_FOCUS_CHIME,
     CMD_COAT_CARTOON,
     CMD_COAT_REALISTIC,
     CMD_OPEN_SKINS_DIR,
@@ -186,6 +196,7 @@ enum MenuCmd : UINT {
     CMD_KB_SELECT_BASE = 6000,    // + index into AppState::kbLibrary.skins
     CMD_KB_DELETE_BASE = 7000,
     CMD_SKIN_RENAME_BASE = 8000,
+    CMD_ROTATION_SKIN_BASE = 9000,
     CMD_SKIN_RANGE = 900
 };
 constexpr const wchar_t* DRESSING_ROOM_CLASS = L"KuroCatDressingRoomClass";
@@ -371,6 +382,8 @@ struct AppState {
     // Robustness against games, Win+L, sleep and display changes
     double nextFrameTime = 0.0;
     double nextSkinRotationTime = 0.0;
+    std::string lastScheduledSkin;
+    maowo::FocusSession focus;
     double lastRenderTime = 0.0;
     double nextHousekeepingTime = 0.0;
     double pendingTopmostTime = 0.0;
@@ -1781,7 +1794,17 @@ constexpr CatCoatTheme kCoatDisplayOrder[] = {
     CatCoatTheme::OrangeWhite, CatCoatTheme::Dazed, CatCoatTheme::Tabby,
 };
 constexpr int kCoatCount = sizeof(kCoatDisplayOrder) / sizeof(kCoatDisplayOrder[0]);
-constexpr double kSkinRotationSeconds = 30 * 60;
+std::vector<std::string> rotationSkinIDs(const AppState& app) {
+    std::vector<std::string> ids;
+    for (const auto coat : kCoatDisplayOrder) ids.push_back(builtInSkin(coat).id);
+    for (const auto& skin : app.skins.skins) ids.push_back(skin.id);
+    return ids;
+}
+
+void resetSkinRotationSchedule(AppState& app) {
+    app.lastScheduledSkin.clear();
+    app.nextSkinRotationTime = nowSeconds() + app.settings.skinRotationMinutes * 60;
+}
 
 void applyCoatTheme(CatSettings& settings, CatCoatTheme coat) {
     settings.overrideSkinIris = false;
@@ -1796,6 +1819,22 @@ void applyCoatTheme(CatSettings& settings, CatCoatTheme coat) {
         default: settings.eyeTheme = EyeColorTheme::WarmAmber; break;
     }
     settings.saveToRegistry();
+}
+
+void selectRotationTarget(AppState& app, const std::string& id) {
+    if (id.empty() || activeSkin(app).id == id) return;
+    for (const auto coat : kCoatDisplayOrder) {
+        if (builtInSkin(coat).id == id) {
+            applyCoatTheme(app.settings, coat);
+            app.forceRedraw = true;
+            return;
+        }
+    }
+    if (!app.skins.find(id)) return;
+    app.settings.overrideSkinIris = false;
+    app.settings.customSkin = id;
+    app.settings.saveToRegistry();
+    app.forceRedraw = true;
 }
 
 const KeyboardSkinSpec& builtInKeyboardSkin(KeyboardTheme theme) {
@@ -2381,10 +2420,9 @@ bool promptRenameSkin(AppState& app, const std::string& id) {
                     pickLang(lang, L"重命名失败", L"Rename Failed", L"Не удалось переименовать"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
         return false;
     }
-    if (app.settings.customSkin == id) {
-        app.settings.customSkin = newId;
-        app.settings.saveToRegistry();
-    }
+    app.settings.skinRotationIDs = maowo::renameListed(app.settings.skinRotationIDs, id, newId);
+    if (app.settings.customSkin == id) app.settings.customSkin = newId;
+    app.settings.saveToRegistry();
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
     return true;
@@ -5325,9 +5363,9 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
-        L"• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
-        L"• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
-        L"• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
+        L"• 卡通傻猫保留俏皮动作，真实傻猫会慢眨眼、靠近时做出闻一闻的动作。两款猫会在空闲时抖耳朵或舔爪。\n\n• 换肤安排支持自选皮肤、时间间隔和昼夜模式。\n\n• 右键菜单可启动专注计时。小猫会安静趴下，结束时伸懒腰提醒休息。",
+        L"• Cartoon Cat stays playful. Realistic Cat moves more gently, blinks slowly and sniffs nearby. Both cats occasionally twitch their ears or groom.\n\n• Choose your rotation skins, intervals or a day/night schedule.\n\n• Start a focus timer from the context menu. The cat rests quietly and stretches when it is time for a break.",
+        L"• Мультяшный кот остаётся игривым, реалистичный двигается мягче, медленно моргает и принюхивается. Оба кота иногда шевелят ушами и умываются.\n\n• Можно выбрать скины, интервал или дневной и ночной режим.\n\n• Таймер фокуса запускается из контекстного меню. Кот отдыхает и потягивается, когда пора сделать перерыв."
     );
     showUpdateResultWindow(
         app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
@@ -5525,8 +5563,59 @@ void showContextMenu(AppState& app, POINT screenPt) {
         tr(L"\U0001F3A8 \u76AE\u80A4\u5DE5\u574A\uFF08\u5236\u4F5C\u76AE\u80A4\uFF09\u2026",
            L"\U0001F3A8 Skin Workshop (Create Skins)...", L"\U0001F3A8 Мастерская скинов (создать свой)..."));
 
-    AppendMenuW(menu, MF_STRING | (app.settings.automaticSkinRotation ? MF_CHECKED : 0), CMD_TOGGLE_SKIN_ROTATION,
-        tr(L"每 30 分钟自动换肤", L"Rotate Skins Every 30 Minutes", L"Менять скин каждые 30 минут"));
+    {
+        const auto minutes = std::to_wstring(app.settings.skinRotationMinutes);
+        const std::wstring title = tr((L"每 " + minutes + L" 分钟自动换肤").c_str(),
+                                      (L"Rotate Skins Every " + minutes + L" Minutes").c_str(),
+                                      (L"Менять скин каждые " + minutes + L" мин").c_str());
+        const bool daily = app.settings.skinRotationByTime;
+        AppendMenuW(menu, MF_STRING | (app.settings.automaticSkinRotation && !daily ? MF_CHECKED : 0),
+                    CMD_TOGGLE_SKIN_ROTATION, title.c_str());
+        HMENU options = CreatePopupMenu();
+        for (int i = 0; i < 4; ++i) {
+            const int interval = maowo::rotationIntervals[i];
+            const std::wstring label = std::to_wstring(interval) + tr(L" 分钟", L" minutes", L" мин");
+            AppendMenuW(options, MF_STRING | (interval == app.settings.skinRotationMinutes ? MF_CHECKED : 0),
+                        CMD_ROTATION_INTERVAL_15 + i, label.c_str());
+        }
+        AppendMenuW(options, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(options, MF_STRING | (app.settings.automaticSkinRotation && daily ? MF_CHECKED : 0),
+                    CMD_ROTATION_DAY_NIGHT, tr(L"白天卡通，晚上写实（07:00 / 19:00）",
+                    L"Cartoon by Day, Realistic at Night (07:00 / 19:00)", L"Мультяшный днём, реалистичный ночью (07:00 / 19:00)"));
+        HMENU candidates = CreatePopupMenu();
+        UINT index = 0;
+        auto addSkin = [&](const SkinSpec& skin) {
+            if (index >= CMD_SKIN_RANGE) return;
+            const auto label = localizedSkinName(app.settings.language, skin);
+            AppendMenuW(candidates, MF_STRING | (maowo::listed(app.settings.skinRotationIDs, skin.id) ? MF_CHECKED : 0),
+                        CMD_ROTATION_SKIN_BASE + index++, label.c_str());
+        };
+        for (const auto coat : kCoatDisplayOrder) addSkin(builtInSkin(coat));
+        for (const auto& skin : app.skins.skins) addSkin(skin);
+        AppendMenuW(options, MF_POPUP, (UINT_PTR)candidates, tr(L"参与轮换的皮肤", L"Skins in Rotation", L"Скины для смены"));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)options, tr(L"换肤安排", L"Skin Rotation Options", L"Настройки смены скина"));
+    }
+    {
+        HMENU focusMenu = CreatePopupMenu();
+        std::wstring title;
+        if (app.focus.active()) {
+            const int sec = app.focus.remaining(std::time(nullptr));
+            const auto left = std::to_wstring(sec / 60) + L":" + (sec % 60 < 10 ? L"0" : L"") + std::to_wstring(sec % 60);
+            title = tr(L"专注中 · ", L"Focusing · ", L"Фокус · ") + left;
+            AppendMenuW(focusMenu, MF_STRING, CMD_END_FOCUS, tr(L"结束专注", L"End Focus", L"Завершить фокус"));
+        } else {
+            title = tr(L"专注计时", L"Focus Timer", L"Таймер фокуса");
+            const int durations[] = {15, 25, 50};
+            for (int i = 0; i < 3; ++i) {
+                const std::wstring label = std::to_wstring(durations[i]) + tr(L" 分钟", L" minutes", L" мин");
+                AppendMenuW(focusMenu, MF_STRING, CMD_FOCUS_15 + i, label.c_str());
+            }
+        }
+        AppendMenuW(focusMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(focusMenu, MF_STRING | (app.settings.focusChime ? MF_CHECKED : 0), CMD_FOCUS_CHIME,
+                    tr(L"结束提示音", L"Play Completion Sound", L"Звук завершения"));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)focusMenu, title.c_str());
+    }
 
     AppendMenuW(menu, MF_STRING | (app.settings.levelKeyboard ? MF_CHECKED : 0), CMD_TOGGLE_LEVEL_KEYBOARD,
         tr(L"\u952E\u76D8\u6C34\u5E73\u6446\u653E", L"Level Keyboard", L"Ровная клавиатура"));
@@ -5710,8 +5799,35 @@ void showContextMenu(AppState& app, POINT screenPt) {
             ShellExecuteW(nullptr, L"open", L"https://chanke17.github.io/KuroCat-Workshop/", nullptr, nullptr, SW_SHOWNORMAL);
             break;
         case CMD_TOGGLE_SKIN_ROTATION:
-            app.settings.automaticSkinRotation = !app.settings.automaticSkinRotation;
-            app.nextSkinRotationTime = nowSeconds() + kSkinRotationSeconds;
+            app.settings.automaticSkinRotation = !app.settings.automaticSkinRotation || app.settings.skinRotationByTime;
+            app.settings.skinRotationByTime = false;
+            resetSkinRotationSchedule(app);
+            app.settings.saveToRegistry();
+            break;
+        case CMD_ROTATION_DAY_NIGHT:
+            app.settings.automaticSkinRotation = !app.settings.automaticSkinRotation || !app.settings.skinRotationByTime;
+            app.settings.skinRotationByTime = app.settings.automaticSkinRotation;
+            resetSkinRotationSchedule(app);
+            app.settings.saveToRegistry();
+            break;
+        case CMD_ROTATION_INTERVAL_15: case CMD_ROTATION_INTERVAL_30:
+        case CMD_ROTATION_INTERVAL_60: case CMD_ROTATION_INTERVAL_120:
+            app.settings.skinRotationMinutes = maowo::rotationIntervals[cmd - CMD_ROTATION_INTERVAL_15];
+            app.settings.skinRotationByTime = false;
+            resetSkinRotationSchedule(app);
+            app.settings.saveToRegistry();
+            break;
+        case CMD_FOCUS_15: case CMD_FOCUS_25: case CMD_FOCUS_50:
+            app.focus.start(std::time(nullptr), cmd == CMD_FOCUS_15 ? 15 : (cmd == CMD_FOCUS_25 ? 25 : 50));
+            app.physics.setQuietFocus(true);
+            app.keySound.silencePurr();
+            break;
+        case CMD_END_FOCUS:
+            app.focus.stop();
+            app.physics.setQuietFocus(false);
+            break;
+        case CMD_FOCUS_CHIME:
+            app.settings.focusChime = !app.settings.focusChime;
             app.settings.saveToRegistry();
             break;
         case CMD_OPEN_SKINS_DIR:
@@ -5808,7 +5924,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
             quitApp(app);
             break;
         default:
-            if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_SELECT_BASE < app.skins.skins.size()) {
+            if (cmd >= CMD_ROTATION_SKIN_BASE && cmd < CMD_ROTATION_SKIN_BASE + CMD_SKIN_RANGE) {
+                const auto ids = rotationSkinIDs(app);
+                const auto index = cmd - CMD_ROTATION_SKIN_BASE;
+                if (index < ids.size()) {
+                    app.settings.skinRotationIDs = maowo::toggleListed(app.settings.skinRotationIDs, ids[index]);
+                    app.settings.saveToRegistry();
+                }
+            } else if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_SELECT_BASE < app.skins.skins.size()) {
                 app.settings.overrideSkinIris = false;
                 app.settings.customSkin = app.skins.skins[cmd - CMD_SKIN_SELECT_BASE].id;
                 app.settings.saveToRegistry();
@@ -6222,12 +6345,14 @@ void tickAndRender(AppState& app) {
             computeDefaultOrigin(w, h, x, y);
         gazeRect = {x, y, x + w, y + h};
     }
+    app.physics.companionStyle = maowo::styleForSkin(curSkin.id);
     app.physics.step(dt, gazeRect, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
                      curSkin.renderStyle == SkinRenderStyle::Beagle);
-    app.keySound.updatePurrMood(std::max(app.physics.petHeadIntensity, app.physics.petBodyIntensity),
+    if (app.focus.active()) app.keySound.silencePurr();
+    else app.keySound.updatePurrMood(std::max(app.physics.petHeadIntensity, app.physics.petBodyIntensity),
                                 app.physics.sleepiness,
                                 app.physics.lieIntensity.value,
                                 app.physics.angerIntensity.value,
@@ -6360,6 +6485,7 @@ void tickAndRender(AppState& app) {
     curPose.music100 = (int)std::lround(app.physics.musicIntensity * 100.0f);
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
     curPose.marquee20 = app.settings.showsKeyboardMarquee() ? (int)std::lround(app.physics.marqueePhase * 20.0f) : 0;
+    if (app.physics.companion.moving()) app.forceRedraw = true;
     curPose.skinSwapMs = app.physics.isSkinSwapping() ? (int)std::lround(app.physics.skinSwap.elapsed() * 1000.0f) : -1;
 
     if (!app.forceRedraw && curPose == app.lastRenderedPose) {
@@ -6417,7 +6543,7 @@ double desiredFrameInterval(const AppState& app, double now) {
                   (now - app.input.lastMouseClickTime < 1.5) ||
                   app.physics.petHeadIntensity > 0.05f ||
                   app.physics.petBodyIntensity > 0.05f ||
-                  app.physics.isSkinSwapping();
+                  app.physics.isSkinSwapping() || app.physics.companion.moving();
     if (active) return FRAME_INTERVAL; // 60 Hz when active
     // Keep the headphone animation at 30 Hz after keyboard and mouse input stops (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 1.0 / 30.0;
@@ -6429,14 +6555,38 @@ double desiredFrameInterval(const AppState& app, double now) {
 /// keeps the cat alive while a menu / message box runs its own modal loop).
 void renderIfDue(AppState& app) {
     double now = nowSeconds();
-    if (app.settings.automaticSkinRotation && now >= app.nextSkinRotationTime) {
-        app.nextSkinRotationTime = now + kSkinRotationSeconds;
-        const bool isCartoon = app.settings.customSkin.empty() && app.settings.coatTheme == CatCoatTheme::CartoonCat;
-        applyCoatTheme(app.settings, isCartoon ? CatCoatTheme::RealisticCat : CatCoatTheme::CartoonCat);
-        refreshDressingRoom(app);
-        refreshSettingsWindow(app);
-        app.forceRedraw = true;
+    const auto wallTime = std::time(nullptr);
+    if (app.focus.shouldFinish(wallTime)) {
+        app.focus.stop();
+        app.physics.setQuietFocus(false);
+        app.physics.companion.requestStretch();
+        if (app.settings.focusChime) MessageBeep(MB_OK);
+        const auto lang = app.settings.language;
+        showTrayBalloon(app, pickLang(lang, L"专注结束", L"Focus complete", L"Фокус завершён"),
+                        pickLang(lang, L"伸个懒腰，休息一下。", L"Stretch and take a break.", L"Потянитесь и отдохните."));
         app.nextFrameTime = now;
+    }
+    if (app.settings.automaticSkinRotation && !app.focus.active()) {
+        if (app.settings.skinRotationByTime) {
+            if (now >= app.nextSkinRotationTime || app.lastScheduledSkin.empty()) {
+                app.nextSkinRotationTime = now + 15;
+                std::tm local{};
+                if (localtime_s(&local, &wallTime) == 0) {
+                    const std::string id = local.tm_hour >= 7 && local.tm_hour < 19 ? "builtin:maowo-cartoon" : "builtin:maowo-realistic";
+                    if (id != app.lastScheduledSkin) {
+                        app.lastScheduledSkin = id;
+                        selectRotationTarget(app, id);
+                        refreshDressingRoom(app);
+                        refreshSettingsWindow(app);
+                    }
+                }
+            }
+        } else if (now >= app.nextSkinRotationTime) {
+            app.nextSkinRotationTime = now + app.settings.skinRotationMinutes * 60;
+            selectRotationTarget(app, maowo::nextRotation(rotationSkinIDs(app), app.settings.skinRotationIDs, activeSkin(app).id));
+            refreshDressingRoom(app);
+            refreshSettingsWindow(app);
+        }
     }
     if (now < app.nextFrameTime) return;
     double interval = desiredFrameInterval(app, now);
@@ -7262,7 +7412,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     AppState app;
     g_app = &app;
     app.settings.loadFromRegistry();
-    app.nextSkinRotationTime = nowSeconds() + kSkinRotationSeconds;
+    resetSkinRotationSchedule(app);
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.purrVolume);
     SkinLibrary::customDir() = utf8ToWide(app.settings.customSkinsDir);
@@ -7312,12 +7462,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         }
         if (app.passwordFocus.isPassword()) return;
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
+        if (!app.focus.active()) app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
                                    &app.input.activeKeys, label);
-        app.keySound.keyDown(isWideKeySound(k));
+        if (!app.focus.active()) app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {
-        if (!app.passwordFocus.isPassword()) app.keySound.keyUp(isWideKeySound(k));
+        if (!app.focus.active() && !app.passwordFocus.isPassword()) app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {
@@ -7339,7 +7489,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 }
             }
         }
-        app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle);
+        if (!app.focus.active()) app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle);
     };
 
     WNDCLASSEXW wc = {};

@@ -3381,6 +3381,20 @@ private:
         }
         if (usesPatternedMuzzle(skin)) drawPatternedMuzzle(cr, yawRad, pitchRad);
         if (physics.yawnAmount > 0.03f) drawYawnMouth(cr, yawRad, pitchRad, physics.yawnAmount, skin);
+
+        const float lick = physics.companion.pose.tongue;
+        if (lick > 0.01f) {
+            const Pt mouth = projectHead3D(2, 15, 29.6f, yawRad, pitchRad);
+            const float height = 2.5f + 4.8f * lick;
+            cairo_save(cr);
+            cairo_translate(cr, mouth.x + 0.1f, mouth.y + height / 2);
+            cairo_scale(cr, 2.1f, height / 2);
+            cairo_set_source_rgba(cr, 0.76, 0.40, 0.48, lick * 0.9);
+            cairo_new_path(cr);
+            cairo_arc(cr, 0, 0, 1, 0, 2 * M_PI);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
         drawWhiskers3D(cr, yawRad, pitchRad, physics, skin);
 
         // Pulsing red anime anger vein (💢) when typing super fast

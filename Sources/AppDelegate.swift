@@ -87,10 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Hourly Announcement
     private var minuteTimer: Timer?
     private var skinRotationTimer: Timer?
+    private var lastScheduledCoat: CatCoatTheme?
+    private var focusTimer: Timer?
+    private var focusDeadline: Date?
+    private var focusReminderPending = false
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.4"
     }
 
     // A renamed fork must never install an update intended for the original app.
@@ -145,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.wakeToActive()
                     return
                 }
+                guard self.focusDeadline == nil else { return }
                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
                 KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
@@ -156,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 self.updatePasswordFocus(now: CACurrentMediaTime())
                 guard !self.overlayWindow.catView.physics.passwordFieldFocused else { return }
+                guard self.focusDeadline == nil else { return }
                 KeySoundEngine.shared.keyUp(wide: KeySoundEngine.isWide(key))
             }
         }
@@ -166,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onMouseClick = { [weak self] button, isDown in
             DispatchQueue.main.async {
                 guard let self else { return }
+                guard self.focusDeadline == nil else { return }
                 self.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
                 self.wakeToActive()
             }
@@ -222,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowWatchdogTimer?.invalidate()
         minuteTimer?.invalidate()
         skinRotationTimer?.invalidate()
+        focusTimer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
@@ -709,15 +717,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasBlinking = physics.isBlinking
         let wasYawning = physics.isYawning
         let wasToastActive = view.toastActive
+        if focusReminderPending {
+            focusReminderPending = false
+            updateStatusItemToolTip()
+            physics.companion.requestStretch()
+            view.showToast(text: L("专注结束 · 休息一下", "Focus complete · take a break", "Фокус завершён · пора отдохнуть"))
+        }
         physics.step(dt: dt, windowFrameInScreen: physicsFrame)
-        KeySoundEngine.shared.updatePurrMood(
-            petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
-            sleepiness: Float(physics.sleepiness),
-            lieIntensity: Float(physics.lieIntensity.value),
-            angerIntensity: Float(physics.angerIntensity.value),
-            dizzyIntensity: Float(physics.dizzyIntensity.value),
-            scruffDizzyIntensity: Float(physics.scruffDizzyIntensity.value)
-        )
+        if focusDeadline != nil {
+            KeySoundEngine.shared.silencePurr()
+        } else {
+            KeySoundEngine.shared.updatePurrMood(
+                petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
+                sleepiness: Float(physics.sleepiness),
+                lieIntensity: Float(physics.lieIntensity.value),
+                angerIntensity: Float(physics.angerIntensity.value),
+                dizzyIntensity: Float(physics.dizzyIntensity.value),
+                scruffDizzyIntensity: Float(physics.scruffDizzyIntensity.value)
+            )
+        }
         view.updateHoverAndClickThrough()
         view.tickToast(dt: dt)
 
@@ -728,7 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isAsleep = physics.sleepiness >= 0.95
         let hasActiveSparkles = physics.sparkles.contains { !$0.isSleepZ }
         let hasMotion = hasActiveSparkles || !physics.floatingKeycaps.isEmpty
-            || physics.isSkinSwapping
+            || physics.isSkinSwapping || physics.companion.isMoving
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
             || physics.kbSparkTimer > 0.005
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
@@ -745,7 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || physics.scruffDizzyIntensity.value > 0.02 || physics.mousePressMiddle.value > 0.02
             || wasYawning || physics.isYawning
             || (!isAsleep && (wasBlinking || physics.isBlinking || physics.musicIntensity > 0.01))
-        let isActive = now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty || physics.gamepad.keys != 0
+        let isActive = (!physics.quietFocus && (now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty || physics.gamepad.keys != 0))
             || mouseStartedMoving || mouseNearPet
             || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing || hasMotion
@@ -905,14 +923,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coatParent.submenu = coatMenu
         menu.addItem(coatParent)
 
-        let rotationItem = NSMenuItem(
-            title: tr("每 30 分钟自动换肤", "Rotate Skins Every 30 Minutes", "Менять скин каждые 30 минут"),
-            action: #selector(toggleSkinRotation),
-            keyEquivalent: ""
-        )
-        rotationItem.target = self
-        rotationItem.state = settings.automaticSkinRotation ? .on : .off
-        menu.addItem(rotationItem)
+        appendSkinRotationMenu(to: menu)
+        appendFocusMenu(to: menu)
 
         let levelKbItem = NSMenuItem(
             title: tr("键盘水平摆放（平行屏幕）", "Level Keyboard (Parallel to Screen)", "Ровная клавиатура (параллельно экрану)"),
@@ -1249,7 +1261,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusItemToolTip() {
         guard let button = statusItem?.button else { return }
-        if isPetVisible {
+        button.image = makeMenuBarCatIcon()
+        if focusDeadline != nil {
+            button.toolTip = L("专注进行中", "Focus session running", "Идёт фокус")
+        } else if focusReminderPending {
+            let reminder = L("专注结束 · 休息一下", "Focus complete · take a break", "Фокус завершён · пора отдохнуть")
+            button.toolTip = reminder
+            button.image = NSImage(systemSymbolName: "cup.and.saucer", accessibilityDescription: reminder) ?? makeMenuBarCatIcon()
+            return
+        } else if isPetVisible {
             button.toolTip = L("\(AppIdentity.displayName) 桌宠", "\(AppIdentity.displayName) Desktop Pet", "\(AppIdentity.displayName) — питомец-котик")
         } else {
             button.toolTip = L("\(AppIdentity.displayName)（已隐藏 · 点击菜单「显示桌宠」唤回）", "\(AppIdentity.displayName) (Hidden — Click to Show Pet)", "\(AppIdentity.displayName) (скрыт — выберите «Показать питомца» в меню)")
@@ -1558,22 +1578,184 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyCoatTheme(coat)
     }
 
+    private func appendSkinRotationMenu(to menu: NSMenu) {
+        let settings = CatSettings.shared
+        let minutes = settings.skinRotationMinutes
+        let toggle = NSMenuItem(title: L("每 \(minutes) 分钟自动换肤", "Rotate Skins Every \(minutes) Minutes",
+                                        "Менять скин каждые \(minutes) мин"),
+                                action: #selector(toggleSkinRotation), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = settings.automaticSkinRotation && !settings.skinRotationByTime ? .on : .off
+        menu.addItem(toggle)
+
+        let options = NSMenu()
+        for interval in CatSettings.rotationIntervals {
+            let item = NSMenuItem(title: L("\(interval) 分钟", "\(interval) minutes", "\(interval) мин"),
+                                  action: #selector(selectRotationInterval(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = interval
+            item.state = interval == minutes ? .on : .off
+            options.addItem(item)
+        }
+        options.addItem(.separator())
+        let daily = NSMenuItem(title: L("白天卡通，晚上写实（07:00 / 19:00）",
+                                       "Cartoon by Day, Realistic at Night (07:00 / 19:00)",
+                                       "Мультяшный днём, реалистичный ночью (07:00 / 19:00)"),
+                               action: #selector(toggleDayNightSkins), keyEquivalent: "")
+        daily.target = self
+        daily.state = settings.automaticSkinRotation && settings.skinRotationByTime ? .on : .off
+        options.addItem(daily)
+
+        let candidates = NSMenu()
+        for skin in CatCoatTheme.allCases.map(SkinSpec.builtIn) + SkinLibrary.shared.skins {
+            let item = NSMenuItem(title: skin.localizedName, action: #selector(toggleRotationSkin(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = skin.id
+            item.state = settings.skinRotationIDs.contains(skin.id) ? .on : .off
+            candidates.addItem(item)
+        }
+        let list = NSMenuItem(title: L("参与轮换的皮肤", "Skins in Rotation", "Скины для смены"), action: nil, keyEquivalent: "")
+        list.submenu = candidates
+        options.addItem(list)
+        let parent = NSMenuItem(title: L("换肤安排", "Skin Rotation Options", "Настройки смены скина"), action: nil, keyEquivalent: "")
+        parent.submenu = options
+        menu.addItem(parent)
+    }
+
     @objc private func toggleSkinRotation() {
-        CatSettings.shared.automaticSkinRotation.toggle()
+        let settings = CatSettings.shared
+        let wasInterval = settings.automaticSkinRotation && !settings.skinRotationByTime
+        settings.skinRotationByTime = false
+        settings.automaticSkinRotation = !wasInterval
         scheduleSkinRotation()
+    }
+
+    @objc private func selectRotationInterval(_ item: NSMenuItem) {
+        CatSettings.shared.skinRotationMinutes = item.tag
+        CatSettings.shared.skinRotationByTime = false
+        scheduleSkinRotation()
+    }
+
+    @objc private func toggleDayNightSkins() {
+        let settings = CatSettings.shared
+        let wasDaily = settings.automaticSkinRotation && settings.skinRotationByTime
+        settings.automaticSkinRotation = !wasDaily
+        settings.skinRotationByTime = !wasDaily
+        scheduleSkinRotation()
+    }
+
+    @objc private func toggleRotationSkin(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        let settings = CatSettings.shared
+        if settings.skinRotationIDs.contains(id) {
+            settings.skinRotationIDs.removeAll { $0 == id }
+        } else {
+            settings.skinRotationIDs.append(id)
+        }
     }
 
     private func scheduleSkinRotation() {
         skinRotationTimer?.invalidate()
         skinRotationTimer = nil
-        guard CatSettings.shared.automaticSkinRotation else { return }
-        let timer = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
-            let settings = CatSettings.shared
-            let isCartoon = settings.customSkin.isEmpty && settings.coatTheme == .cartoonCat
-            self?.applyCoatTheme(isCartoon ? .realisticCat : .cartoonCat)
-        }
+        lastScheduledCoat = nil
+        let settings = CatSettings.shared
+        guard settings.automaticSkinRotation else { return }
+        let timer = Timer(timeInterval: settings.skinRotationByTime ? 15 : Double(settings.skinRotationMinutes * 60),
+                          repeats: true) { [weak self] _ in self?.advanceSkinRotation() }
         RunLoop.main.add(timer, forMode: .common)
         skinRotationTimer = timer
+        if settings.skinRotationByTime { advanceSkinRotation() }
+    }
+
+    private func advanceSkinRotation() {
+        let settings = CatSettings.shared
+        guard settings.automaticSkinRotation, focusDeadline == nil else { return }
+        if settings.skinRotationByTime {
+            let hour = Calendar.current.component(.hour, from: Date())
+            let coat: CatCoatTheme = (7..<19).contains(hour) ? .cartoonCat : .realisticCat
+            guard coat != lastScheduledCoat else { return }
+            lastScheduledCoat = coat
+            if settings.activeSkin.id != SkinSpec.builtIn(coat).id { applyCoatTheme(coat) }
+            return
+        }
+        let all = CatCoatTheme.allCases.map { (SkinSpec.builtIn($0).id, Optional($0)) }
+            + SkinLibrary.shared.skins.map { ($0.id, nil) }
+        let candidates = all.filter { settings.skinRotationIDs.contains($0.0) }
+        guard !candidates.isEmpty else { return }
+        let activeID = settings.activeSkin.id
+        let index = candidates.firstIndex { $0.0 == activeID }.map { ($0 + 1) % candidates.count } ?? 0
+        let (id, coat) = candidates[index]
+        guard id != activeID else { return }
+        if let coat { applyCoatTheme(coat) }
+        else { applyCustomSkin(id) }
+    }
+
+    private func appendFocusMenu(to menu: NSMenu) {
+        let actions = NSMenu()
+        let title: String
+        if let deadline = focusDeadline {
+            let seconds = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+            let remaining = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            title = L("专注中 · \(remaining)", "Focusing · \(remaining)", "Фокус · \(remaining)")
+            let stop = NSMenuItem(title: L("结束专注", "End Focus", "Завершить фокус"),
+                                  action: #selector(cancelFocus), keyEquivalent: "")
+            stop.target = self
+            actions.addItem(stop)
+        } else {
+            title = L("专注计时", "Focus Timer", "Таймер фокуса")
+            for minutes in [15, 25, 50] {
+                let start = NSMenuItem(title: L("专注 \(minutes) 分钟", "Focus for \(minutes) Minutes", "Фокус \(minutes) мин"),
+                                       action: #selector(startFocus(_:)), keyEquivalent: "")
+                start.target = self
+                start.tag = minutes
+                actions.addItem(start)
+            }
+        }
+        actions.addItem(.separator())
+        let sound = NSMenuItem(title: L("结束提示音", "Play Completion Sound", "Звук завершения"),
+                               action: #selector(toggleFocusChime), keyEquivalent: "")
+        sound.target = self
+        sound.state = CatSettings.shared.focusChime ? .on : .off
+        actions.addItem(sound)
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.submenu = actions
+        menu.addItem(parent)
+    }
+
+    @objc private func startFocus(_ item: NSMenuItem) {
+        focusTimer?.invalidate()
+        focusReminderPending = false
+        let deadline = Date().addingTimeInterval(Double(item.tag * 60))
+        focusDeadline = deadline
+        overlayWindow.catView.physics.quietFocus = true
+        KeySoundEngine.shared.silencePurr()
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            self?.finishFocus(remind: true)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        focusTimer = timer
+        updateStatusItemToolTip()
+        wakeToActive(immediateRedraw: true)
+    }
+
+    @objc private func toggleFocusChime() { CatSettings.shared.focusChime.toggle() }
+
+    @objc private func cancelFocus() { finishFocus(remind: false) }
+
+    private func finishFocus(remind: Bool) {
+        guard focusDeadline != nil else { return }
+        focusTimer?.invalidate()
+        focusTimer = nil
+        focusDeadline = nil
+        let physics = overlayWindow.catView.physics
+        physics.quietFocus = false
+        if remind {
+            physics.wakeFromFocus()
+            focusReminderPending = true
+            if CatSettings.shared.focusChime { NSSound.beep() }
+        }
+        updateStatusItemToolTip()
+        wakeToActive(immediateRedraw: true)
     }
 
     private func applyCoatTheme(_ coat: CatCoatTheme) {
@@ -1682,6 +1864,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func selectCustomSkin(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
+        applyCustomSkin(id)
+    }
+
+    private func applyCustomSkin(_ id: String) {
         CatSettings.shared.overrideSkinIris = false
         CatSettings.shared.customSkin = id
         purgeSkinCachesIfNeeded()
@@ -1713,6 +1899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if newName.isEmpty || newName == skin.name { return }
         do {
             let newId = try SkinLibrary.shared.rename(id: id, newName: newName)
+            CatSettings.shared.skinRotationIDs = CatSettings.shared.skinRotationIDs.map { $0 == id ? newId : $0 }
             if CatSettings.shared.customSkin == id {
                 CatSettings.shared.customSkin = newId
             }
@@ -1989,9 +2176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("猫窝 v\(currentAppVersion) 更新日志", "What's New in 猫窝 v\(currentAppVersion)", "Что нового в 猫窝 v\(currentAppVersion)")
         let message = L(
-            "• 内置「卡通傻猫」和「真实傻猫」，排在皮肤列表前两位。新安装默认使用「卡通傻猫」。\n\n• 右键菜单可开启「每 30 分钟自动换肤」，在两款傻猫皮肤之间轮换。",
-            "• Cartoon Cat and Realistic Cat are now the first two built-in skins. New installations start with Cartoon Cat.\n\n• Enable automatic rotation in the context menu to alternate between the pair every 30 minutes.",
-            "• Первые два встроенных скина — «Мультяшный кот» и «Реалистичный кот». При первой установке выбран мультяшный кот.\n\n• В контекстном меню можно включить смену этих двух скинов каждые 30 минут."
+            "• 卡通傻猫保留俏皮动作，真实傻猫会慢眨眼、靠近时做出闻一闻的动作。两款猫会在空闲时抖耳朵或舔爪。\n\n• 换肤安排支持自选皮肤、时间间隔和昼夜模式。\n\n• 右键菜单可启动专注计时。小猫会安静趴下，结束时伸懒腰提醒休息。",
+            "• Cartoon Cat stays playful. Realistic Cat moves more gently, blinks slowly and sniffs nearby. Both cats occasionally twitch their ears or groom.\n\n• Choose your rotation skins, intervals or a day/night schedule.\n\n• Start a focus timer from the context menu. The cat rests quietly and stretches when it is time for a break.",
+            "• Мультяшный кот остаётся игривым, реалистичный двигается мягче, медленно моргает и принюхивается. Оба кота иногда шевелят ушами и умываются.\n\n• Можно выбрать скины, интервал или дневной и ночной режим.\n\n• Таймер фокуса запускается из контекстного меню. Кот отдыхает и потягивается, когда пора сделать перерыв."
         )
         presentNonModalUpdatePrompt(
             title: title,

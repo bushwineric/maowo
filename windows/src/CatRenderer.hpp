@@ -3140,6 +3140,13 @@ private:
             Pt mouthCenter = projectHead3D(0.0f, 16.2f + yawn * 2.2f, 30.2f, yawRad, pitchRad);
             drawYawnMouth(g, mouthCenter, yawn, skin);
         }
+
+        const float lick = physics.companion.pose.tongue;
+        if (lick > 0.01f) {
+            const Pt mouth = projectHead3D(2, 15, 29.6f, yawRad, pitchRad);
+            SolidBrush tongue(Color((BYTE)(lick * 230), 194, 102, 122));
+            g.FillEllipse(&tongue, mouth.x - 2.0f, mouth.y, 4.2f, 2.5f + 4.8f * lick);
+        }
         drawWhiskers3D(g, yawRad, pitchRad, physics, skin);
 
         float anger = std::clamp(physics.angerIntensity.value, 0.0f, 1.0f);

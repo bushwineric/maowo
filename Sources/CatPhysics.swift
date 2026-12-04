@@ -188,6 +188,20 @@ final class CatSettings {
     var automaticSkinRotation: Bool {
         didSet { UserDefaults.standard.set(automaticSkinRotation, forKey: "KuroCat.AutomaticSkinRotation") }
     }
+    static let rotationIntervals = [15, 30, 60, 120]
+    static let defaultRotationSkins = ["builtin:maowo-cartoon", "builtin:maowo-realistic"]
+    var skinRotationMinutes: Int {
+        didSet { UserDefaults.standard.set(skinRotationMinutes, forKey: "KuroCat.SkinRotationMinutes") }
+    }
+    var skinRotationIDs: [String] {
+        didSet { UserDefaults.standard.set(skinRotationIDs, forKey: "KuroCat.SkinRotationIDs") }
+    }
+    var skinRotationByTime: Bool {
+        didSet { UserDefaults.standard.set(skinRotationByTime, forKey: "KuroCat.SkinRotationByTime") }
+    }
+    var focusChime: Bool {
+        didSet { UserDefaults.standard.set(focusChime, forKey: "KuroCat.FocusChime") }
+    }
     var skinSwapAnimation: Bool {
         didSet { UserDefaults.standard.set(skinSwapAnimation, forKey: "KuroCat.SkinSwapAnimation") }
     }
@@ -354,6 +368,11 @@ final class CatSettings {
         purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
         purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))
         automaticSkinRotation = d.bool(forKey: "KuroCat.AutomaticSkinRotation")
+        let rotationMinutes = d.integer(forKey: "KuroCat.SkinRotationMinutes")
+        skinRotationMinutes = Self.rotationIntervals.contains(rotationMinutes) ? rotationMinutes : 30
+        skinRotationIDs = d.stringArray(forKey: "KuroCat.SkinRotationIDs") ?? Self.defaultRotationSkins
+        skinRotationByTime = d.bool(forKey: "KuroCat.SkinRotationByTime")
+        focusChime = d.bool(forKey: "KuroCat.FocusChime")
         skinSwapAnimation = d.object(forKey: "KuroCat.SkinSwapAnimation") as? Bool ?? true
         levelKeyboard = d.object(forKey: "KuroCat.LevelKeyboard") as? Bool ?? true
         KeyboardLayout.levelKeyboard = levelKeyboard
@@ -591,7 +610,137 @@ struct GamepadPose {
     }
 }
 
+struct CatCompanion {
+    enum Style { case original, cartoon, realistic }
+
+    private enum Gesture: Int, CaseIterable { case blink, ears, groom, sniff, stretch }
+
+    struct Pose {
+        var eyelids: CGFloat = 0
+        var pitch: CGFloat = 0
+        var headOffset: CGFloat = 0
+        var squash: CGFloat = 0
+        var ears: CGFloat = 0
+        var pawLift: CGFloat = 0
+        var tongue: CGFloat = 0
+        var stretch: CGFloat = 0
+    }
+
+    private var gesture: Gesture?
+    private var lastIdleGesture: Gesture?
+    private var elapsed: CGFloat = 0
+    private var idleDelay: CGFloat = 6
+    private var wasNearFace = false
+    private var sniffCooldown: CGFloat = 0
+    private var stretchPending = false
+    private var lastKeyTime: CFTimeInterval = 0
+    private var typingCue: CGFloat = 0
+    private(set) var pose = Pose()
+    var pointerNearFace = false
+    var isMoving: Bool { gesture != nil || typingCue > 0 }
+    var isStretchPending: Bool { stretchPending }
+
+    mutating func requestStretch() { stretchPending = true }
+
+    mutating func step(dt: CGFloat, style: Style, poseAllowed: Bool, idling: Bool, keyTime: CFTimeInterval,
+                       random: () -> CGFloat = { CGFloat.random(in: 0..<1) }) {
+        let nearFace = pointerNearFace && poseAllowed && idling
+        let reachedFace = nearFace && !wasNearFace
+        wasNearFace = nearFace
+        sniffCooldown = max(0, sniffCooldown - dt)
+        if keyTime > lastKeyTime {
+            if style != .original, poseAllowed, lastKeyTime > 0, keyTime - lastKeyTime > 5 { typingCue = 0.35 }
+            lastKeyTime = keyTime
+        }
+        if !poseAllowed { typingCue = 0 }
+        pose = Pose()
+        if !poseAllowed || (!idling && gesture != .stretch) || (style == .original && gesture != .stretch) {
+            if gesture != nil { idleDelay = 5 + 5 * random() }
+            if !idling { idleDelay = max(idleDelay, 3) }
+            gesture = nil
+        }
+        if poseAllowed && stretchPending {
+            stretchPending = false
+            gesture = .stretch
+            elapsed = 0
+        } else if style == .realistic && poseAllowed && idling && reachedFace && sniffCooldown == 0 {
+            gesture = .sniff
+            elapsed = 0
+            sniffCooldown = 8
+        } else if gesture == nil && style != .original && poseAllowed && idling {
+            idleDelay -= dt
+            if idleDelay <= 0 {
+                let choices = [Gesture.blink, .ears, .groom].filter { $0 != lastIdleGesture }
+                let index = min(choices.count - 1, Int(random() * CGFloat(choices.count)))
+                gesture = choices[index]
+                lastIdleGesture = gesture
+                elapsed = 0
+                idleDelay = 5 + 9 * random()
+            }
+        }
+        if let current = gesture {
+            let duration: CGFloat
+            switch current {
+            case .blink: duration = style == .realistic ? 1.18 : 0.56
+            case .ears: duration = 0.6
+            case .groom: duration = 1.85
+            case .sniff: duration = 1.45
+            case .stretch: duration = 1.7
+            }
+            elapsed += dt
+            let phase = min(1, elapsed / duration)
+            let pulse = sin(phase * .pi)
+            let swell = pulse * pulse
+            let strength: CGFloat = style == .realistic ? 0.65 : 1
+            switch current {
+            case .blink:
+                pose.eyelids = min(1, pulse * 1.22)
+            case .ears:
+                pose.ears = sin(phase * .pi * 5) * pulse * strength * 0.36
+                pose.pitch = -0.06 * swell * strength
+            case .groom:
+                pose.pawLift = min(1, pulse * 1.25)
+                pose.pitch = 0.32 * strength * swell
+                pose.headOffset = 6 * strength * swell
+                pose.eyelids = 0.48 * swell
+                if phase > 0.30 && phase < 0.73 { pose.tongue = max(0, sin((phase - 0.30) * 15 * .pi)) * swell }
+            case .sniff:
+                pose.headOffset = (6 + 2 * sin(phase * .pi * 7)) * swell
+                pose.pitch = 0.30 * swell
+                pose.ears = 0.1 * swell
+                pose.eyelids = 0.45 * swell
+            case .stretch:
+                pose.stretch = swell
+                pose.squash = -0.16 * swell
+                pose.headOffset = 11 * swell
+                pose.pitch = 0.27 * swell
+            }
+            if phase >= 1 { gesture = nil; pose = Pose() }
+        }
+        if typingCue > 0 {
+            pose.pitch -= 0.14 * sin((1 - typingCue / 0.35) * .pi)
+            typingCue = max(0, typingCue - dt)
+        }
+    }
+}
+
 final class CatPhysics {
+    var companion = CatCompanion()
+    func wakeFromFocus() {
+        sleepiness = 0
+        lieIntensity.target = 0
+        isYawning = false
+        yawnAmount = 0
+    }
+    var quietFocus = false {
+        didSet {
+            if quietFocus && !oldValue {
+                floatingKeycaps.removeAll()
+                keyGlow.removeAll()
+                sparkles.removeAll()
+            }
+        }
+    }
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
 
@@ -843,7 +992,7 @@ final class CatPhysics {
     private var hadGamepad = false
     var gamepadConnected: Bool { gamepad.layout != 0 }
     var holdsGamepad: Bool {
-        !edgePeekHold && gamepadConnected && scruffDrag.value <= 0.005 && lieIntensity.value <= 0.22 && sleepiness < 0.45 && dizzyIntensity.value <= 0.10
+        !quietFocus && !edgePeekHold && gamepadConnected && scruffDrag.value <= 0.005 && lieIntensity.value <= 0.22 && sleepiness < 0.45 && dizzyIntensity.value <= 0.10
     }
     private(set) var musicIntensity: CGFloat = 0 // 0 = no headphones, 1 = wearing headphones & vibing
     private(set) var musicPhase: CGFloat = 0     // continuous beat phase (~112 BPM)
@@ -891,7 +1040,7 @@ final class CatPhysics {
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let sleepClose = max(sleepiness * 0.92, yawnAmount * 0.96)
-        return passwordFieldFocused ? 1 : min(1.0, max(blinkProgress, max(petClose, sleepClose)))
+        return passwordFieldFocused ? 1 : min(1.0, max(companion.pose.eyelids, blinkProgress, petClose, sleepClose))
     }
 
     var breathingOffset: CGFloat { sin(time * 2.1) * 1.6 }
@@ -1092,6 +1241,7 @@ final class CatPhysics {
 
     /// Called by the overlay window when cursor hovers near the cat's tail: whips away flexibly!
     func updateTailHover(canvasPoint cp: CGPoint?) {
+        if quietFocus { return }
         guard let cp, tailTyping.value < 0.25 else { return }
         let seatX = CatPhysics.seatAnchor.x + bodyShiftX.value
         let seatY = CatPhysics.seatAnchor.y
@@ -1154,6 +1304,7 @@ final class CatPhysics {
 
     /// Called by the overlay window when cursor strokes across the cat's head or body.
     func registerPetStroke(canvasPoint: CGPoint, delta: CGFloat, isHead: Bool, at timestamp: CFTimeInterval? = nil) {
+        guard !quietFocus else { return }
         guard CatSettings.shared.petInteraction else { return }
         let now = timestamp ?? CACurrentMediaTime()
         lastPetTime = now
@@ -1245,13 +1396,13 @@ final class CatPhysics {
         let kpm = CGFloat(engine.currentKPM)
         let activeSkin = CatSettings.shared.activeSkin
         updateSkinSwap(activeSkin, dt: dt)
-        let activeKeys = passwordFieldFocused ? [] : (scripted?.activeKeys ?? engine.activeKeys)
-        let orderedKeys = (passwordFieldFocused || edgePeekHold) ? [] : (scripted?.orderedKeys ?? engine.pressedOrder)
-        let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
+        let activeKeys = (passwordFieldFocused || quietFocus) ? [] : (scripted?.activeKeys ?? engine.activeKeys)
+        let orderedKeys = (passwordFieldFocused || quietFocus || edgePeekHold) ? [] : (scripted?.orderedKeys ?? engine.pressedOrder)
+        let curMouseVel = quietFocus ? CGVector.zero : (scripted?.mouseVelocity ?? engine.mouseVelocity)
         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
-        let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
-        let curRightMouse = scripted?.rightMouseDown ?? engine.rightMouseDown
-        let curOtherMouse = scripted?.otherMouseDown ?? engine.otherMouseDown
+        let curLeftMouse = !quietFocus && (scripted?.leftMouseDown ?? engine.leftMouseDown)
+        let curRightMouse = !quietFocus && (scripted?.rightMouseDown ?? engine.rightMouseDown)
+        let curOtherMouse = !quietFocus && (scripted?.otherMouseDown ?? engine.otherMouseDown)
         let curLastMouseMove = scripted?.lastMouseMoveTime ?? engine.lastMouseMoveTime
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
         let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
@@ -1284,14 +1435,15 @@ final class CatPhysics {
         }
         hadGamepad = gamepadConnected
         let lastAnyActivity = max(max(curLastKeyTime, curLastMouseMove), max(lastPetTime,lastGamepadActivity))
-        let alwaysHunt = CatSettings.shared.alwaysHunt
-        let idleSeconds = !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+        let alwaysHunt = !quietFocus && CatSettings.shared.alwaysHunt
+        let idleSeconds = !quietFocus && !alwaysHunt && lastAnyActivity > 0
+            && !companion.isMoving && !companion.isStretchPending ? (now - lastAnyActivity) : 0
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
             yawnTimer = 0
         }
-        if !activeKeys.isEmpty || idleSeconds < 5 {
+        if quietFocus || !activeKeys.isEmpty || idleSeconds < 5 {
             isYawning = false
             hasYawnedThisIdle = false
             yawnAmount = max(0, yawnAmount - dt * 6.0)
@@ -1315,7 +1467,7 @@ final class CatPhysics {
         if activeKeys.isEmpty && idleSeconds > 45 {
             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * 1.5
-            if sleepiness > 0.8 {
+            if sleepiness > 0.8 && !quietFocus {
                 sleepZCooldown -= dt
                 if sleepZCooldown <= 0 {
                     sleepZCooldown = 2.6
@@ -1326,14 +1478,18 @@ final class CatPhysics {
                     ))
                 }
             }
-        } else {
+        } else if !quietFocus {
             sleepiness = max(0, sleepiness - dt * 5.0)
+        }
+
+        if quietFocus {
+            sleepiness += (0.95 - sleepiness) * min(1, dt * 2.5)
         }
 
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
-        if edgePeekHold {
+        if quietFocus || edgePeekHold {
             huntIntensity.target = 0
             fastMouseDuration = 0
             dizzyTimer = 0
@@ -1448,7 +1604,7 @@ final class CatPhysics {
 
         // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
-        if edgePeekHold || !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
+        if quietFocus || edgePeekHold || !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
             fastTypeAccum = 0
             angerBurstTimer = 0
             angerCooldown = max(0, angerCooldown - dt)
@@ -1480,8 +1636,18 @@ final class CatPhysics {
         // 3. Determine limb targets (Left Paw, Right Paw, 3rd-Key Hind Foot!)
         let tapHoldWindow: CFTimeInterval = 0.14
         let mouseButtonHeld = curLeftMouse || curRightMouse || curOtherMouse
-        let mouseRecent = (now - curLastMouseMove < 2.2) || mouseButtonHeld
-        let mouseActivelyUsed = (now - curLastMouseMove < 0.75) || mouseButtonHeld
+        let mouseRecent = !quietFocus && ((now - curLastMouseMove < 2.2) || mouseButtonHeld)
+        let mouseActivelyUsed = !quietFocus && ((now - curLastMouseMove < 0.75) || mouseButtonHeld)
+        let companionStyle: CatCompanion.Style = activeSkin.id == "builtin:maowo-realistic" ? .realistic
+            : (activeSkin.id == "builtin:maowo-cartoon" ? .cartoon : .original)
+        let realisticMotion: CGFloat = companionStyle == .realistic ? 0.64 : 1
+        companion.step(dt: dt, style: companionStyle,
+                       poseAllowed: !quietFocus && !passwordFieldFocused && !edgePeekHold && !isScruffDragging
+                           && scruff < 0.08 && dizzy < 0.12 && hunt < 0.25 && !holdsGamepad && lie < 0.35,
+                       idling: sleepiness < 0.25 && activeKeys.isEmpty && !mouseButtonHeld && mouseSpeed < 145
+                           && now - curLastKeyTime > 0.65 && now - curLastMouseClick > 0.65 && now - lastPetTime > 0.65,
+                       keyTime: curLastKeyTime)
+        let gesture = companion.pose
 
         // Partition active keys
         var leftCandidates: [PhysicalKey] = []
@@ -1694,7 +1860,7 @@ final class CatPhysics {
             leftPaw.target = KeyboardLayout.canvasPoint(for: lk)
             leftPawTyping = true
             leftPawOnMouse = false
-        } else if !edgePeekHold && (mouseRecent || (isTabletActive && engine.isPenInProximity)) && sleepiness < 0.3 {
+        } else if !quietFocus && !edgePeekHold && (mouseRecent || (isTabletActive && engine.isPenInProximity)) && sleepiness < 0.3 {
             if isTabletActive {
                 let nib = tabletNib.point
                 leftPaw.target = usesDouniDesk ? CGPoint(x: nib.x + 6, y: nib.y - 7) : stylusPawGrip
@@ -1741,8 +1907,15 @@ final class CatPhysics {
             rightPaw.target = KeyboardLayout.canvasPoint(for: rk)
             rightPawTyping = true
         } else {
-            rightPaw.target = CatPhysics.rightPawRest
+            let rest = CatPhysics.rightPawRest
+            let lift = gesture.pawLift
+            rightPaw.target = CGPoint(x: rest.x - lift * 16 + gesture.stretch * 10,
+                                      y: rest.y - lift * 88 + gesture.stretch * 13)
             rightPawTyping = false
+        }
+        if !leftPawTyping && !leftPawOnMouse && gesture.stretch > 0 {
+            leftPaw.target.x -= gesture.stretch * 10
+            leftPaw.target.y += gesture.stretch * 13
         }
 
         // Hind foot target (3rd simultaneous key!)
@@ -1762,7 +1935,7 @@ final class CatPhysics {
         tailTyping.target = tailActiveNow ? 1 : 0
         tailTyping.step(dt: dt, stiffness: 180, damping: 24)
         // Marquee chase across the keyboard deck: steady sweep, faster while many keys are held.
-        if CatSettings.shared.showsKeyboardMarquee {
+        if !quietFocus && CatSettings.shared.showsKeyboardMarquee {
             marqueeBoost.target = max(0, min(1, (CGFloat(activeKeys.count) - 2) / 5))
             marqueeBoost.step(dt: dt, stiffness: 90, damping: 20)
             marqueePhase = (marqueePhase + dt * (0.42 + 0.40 * marqueeBoost.value)).truncatingRemainder(dividingBy: 1.0)
@@ -1811,10 +1984,10 @@ final class CatPhysics {
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
-        bodyShiftX.target = max(-16, min(16, targetShiftX))
-        bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
+        bodyShiftX.target = max(-16, min(16, targetShiftX)) * realisticMotion
+        bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) * realisticMotion + scruffSwing.value * scruff
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
-        bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
+        bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16 + gesture.squash
 
         let classicSleepBlend: CGFloat = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(CatSettings.shared.activeSkin.id)
             ? lie * lie * (3.0 - 2.0 * lie) : 0
@@ -1823,10 +1996,10 @@ final class CatPhysics {
         // while typing).
         headOffsetY.target = edgePeekHold ? 0
             : ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 * (1.0 - classicSleepBlend) + hunt * 10.5))
-                - scruff * 10.0
+                - scruff * 10.0 + gesture.headOffset
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 * (1.0 - classicSleepBlend) - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35
-        earTwitch.target = 0
+        earTwitch.target = gesture.ears
 
         bodyShiftX.step(dt: dt, stiffness: 140, damping: 18)
         bodyTilt.step(dt: dt, stiffness: 140, damping: 18)
@@ -1860,6 +2033,8 @@ final class CatPhysics {
         let (localWorldDx, localWorldDy) = EdgePeek.mapLook(
             rawDx: rawWorldDx, rawDy: rawWorldDy,
             rotationDeg: CatSettings.shared.rotationDeg, hangDeg: edgePeekHang.value, flipSign: flipSign)
+        companion.pointerNearFace = abs(localWorldDx) < 38 * scale
+            && localWorldDy > -14 * scale && localWorldDy < 48 * scale
         let curDx = localWorldDx / 290.0
         let curDy = localWorldDy / 260.0
         let curMag = hypot(curDx, curDy)
@@ -1898,7 +2073,7 @@ final class CatPhysics {
         let rScruff: CGFloat = 1.0 - min(1.0, scruffDrag.value * 1.2)
         let rDizzy: CGFloat = 1.0 - min(1.0, dizzyIntensity.value * 1.4)
         let rAnger: CGFloat = 1.0 - min(1.0, angerIntensity.value * 0.8)
-        let musicRhythm: CGFloat = musicIntensity * rAwake * rScruff * rDizzy * rAnger
+        let musicRhythm: CGFloat = (quietFocus ? 0 : musicIntensity) * rAwake * rScruff * rDizzy * rAnger
         let musicNod = abs(sin(musicPhase)) * 0.14 * musicRhythm
         let musicSway = sin(musicPhase * 0.5) * 0.068 * musicRhythm
 
@@ -1914,6 +2089,15 @@ final class CatPhysics {
             headYaw.target = max(-1.0, min(1.0, lookTargetX))
             headPitch.target = max(-1.0, min(1.0, lookTargetY + musicNod))
         }
+        if quietFocus {
+            lookTargetX = 0
+            lookTargetY = 0.18
+            headYaw.target = 0
+            headPitch.target = 0.30
+        } else if !edgePeekHold && !holdsGamepad && scruff < 0.08 && dizzy < 0.12 {
+            headYaw.target *= realisticMotion
+            headPitch.target = max(-1, min(1, headPitch.target * realisticMotion + gesture.pitch))
+        }
         let headStiff: CGFloat = 88 + hunt * 75
         let headDamp: CGFloat = 14.5 + hunt * 4.5
         headYaw.step(dt: dt, stiffness: headStiff, damping: headDamp)
@@ -1923,6 +2107,7 @@ final class CatPhysics {
         if now - lastPetTime > 0.28 {
             headTilt.target = (bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway) * (1.0 - classicSleepBlend)
         }
+        if quietFocus { headTilt.target = 0 }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
         // Eyes lead slightly ahead of the 2.5D head turn
@@ -1940,7 +2125,7 @@ final class CatPhysics {
         // 6. Blinking (cats lock eyes without blinking during hunting mode!)
         if isBlinking {
             blinkTimer += dt
-            let blinkDuration: CGFloat = 0.14
+            let blinkDuration: CGFloat = companionStyle == .realistic ? 0.24 : 0.14
             if blinkTimer >= blinkDuration {
                 isBlinking = false
                 blinkProgress = 0
@@ -1961,7 +2146,7 @@ final class CatPhysics {
         let agilityBoost = max(0, min(1, tailAgility.value)) * 3.2
         let angerBoost = anger * 3.5
         let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost + agilityBoost + angerBoost - sleepiness * 1.1
-        tailPhase += dt * tailSpeed
+        tailPhase += dt * (quietFocus ? 0.32 : tailSpeed)
 
         // 8. Update per-keycap glows
         if !activeKeys.isEmpty || !keyGlow.isEmpty {
